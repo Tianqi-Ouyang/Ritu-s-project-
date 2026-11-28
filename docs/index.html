@@ -138,7 +138,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   </li>  
   <li class="nav-item">
     <a class="nav-link" href="./qmd/ritu_entire.html"> 
-<span class="menu-text">Entire Cohort (N = 943)</span></a>
+<span class="menu-text">Entire Cohort (N = 942)</span></a>
   </li>  
   <li class="nav-item dropdown ">
     <a class="nav-link dropdown-toggle" href="#" id="nav-menu-localearly-(n--322" role="link" data-bs-toggle="dropdown" aria-expanded="false">
@@ -236,7 +236,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="project-overview" class="level1">
 <h1>Project Overview</h1>
 <p>Creatinine-to-cystatin C discordance and adverse events in patients receiving platinum-based chemotherapy.</p>
-<p>The project repeats the Jiaxuan analysis at <strong>two cohort levels off one pipeline</strong>: the <strong>entire cohort</strong> (N = 943, all tumour stages) and the <strong>Local/Early</strong> cohort (N = 322, advanced/metastatic patients excluded). Every exposure, model, table, figure and download is carried over unchanged at both levels; both use the Ritu_project creatinine pull and carry the CKD / ESKD / AKI variable family ported from the ICI-CKD project.</p>
+<p>The project repeats the Jiaxuan analysis at <strong>two cohort levels off one pipeline</strong>: the <strong>entire cohort</strong> (N = 942, all tumour stages) and the <strong>Local/Early</strong> cohort (N = 322, advanced/metastatic patients excluded). Every exposure, model, table, figure and download is carried over unchanged at both levels; both use the Ritu_project creatinine pull and carry the CKD / ESKD / AKI variable family ported from the ICI-CKD project.</p>
 <table class="caption-top table">
 <thead>
 <tr class="header">
@@ -247,7 +247,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <tbody>
 <tr class="odd">
 <td><strong>Entire cohort</strong></td>
-<td>no stage filter — N = 943</td>
+<td>no stage filter — N = 942</td>
 </tr>
 <tr class="even">
 <td><strong>Local/Early cohort</strong></td>
@@ -255,7 +255,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </tr>
 <tr class="odd">
 <td><strong>Excluded from the Local/Early pages</strong></td>
-<td><code>tumor_stage == "Advanced/Metastatic"</code> (stage III–IV) — 621 patients</td>
+<td><code>tumor_stage == "Advanced/Metastatic"</code> (stage III–IV) — 620 patients</td>
 </tr>
 <tr class="even">
 <td><strong>Primary exposure</strong></td>
@@ -291,7 +291,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <tr class="odd">
 <td><a href="./qmd/ritu_entire.html"><strong>Entire Cohort</strong></a></td>
 <td>all platinum, <strong>all stages</strong></td>
-<td><strong>943</strong></td>
+<td><strong>942</strong></td>
 </tr>
 <tr class="even">
 <td><a href="./qmd/ritu_whole.html">Whole Cohort</a></td>
@@ -310,7 +310,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </tr>
 </tbody>
 </table>
-<p>Entire cohort: 322 Local/Early + 621 Advanced/Metastatic; 596 carboplatin, 347 cisplatin. Within the 322 Local/Early: 189 carboplatin, 133 cisplatin.</p>
+<p>Entire cohort: 322 Local/Early + 620 Advanced/Metastatic; 595 carboplatin, 347 cisplatin. Within the 322 Local/Early: 189 carboplatin, 133 cisplatin.</p>
 <p><strong><code>tumor_stage</code> differs between the two levels.</strong> It is constant in the Local/Early cohort, so it is dropped from Table 1 and from every adjuster set there. In the entire cohort it varies, so it is restored — which makes the entire-cohort page’s model specification the same as the Jiaxuan project’s, but run on the newer creatinine pull and with the kidney variables added. Comparing the two pages shows what the stage restriction does.</p>
 </section>
 <section id="exclusion-flow" class="level1">
@@ -321,10 +321,11 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <li>Patients with no matching RPDR lab records excluded (2) → 944</li>
 <li>Missing baseline cystatin C (<code>cys_c_baseline</code> = NA) excluded</li>
 <li>Missing platinum group (<code>platin_group</code> = NA) excluded</li>
-<li>One record dropped (all its RPDR pre-baseline labs fall outside the 45-day window) → <strong>943 = entire cohort</strong></li>
-<li><code>tumor_stage != "Local/Early"</code> excluded (621) → <strong>322 = Local/Early cohort</strong></li>
+<li>One record dropped (all its RPDR pre-baseline labs fall outside the 45-day window) → 943</li>
+<li>One record dropped (REDCap last-contact date clears 365 days while the RPDR death date falls inside the first year) → <strong>942 = entire cohort</strong></li>
+<li><code>tumor_stage != "Local/Early"</code> excluded (620) → <strong>322 = Local/Early cohort</strong></li>
 </ol>
-<p><code>ritu_data.qmd</code> saves after both step 5 (<code>ritu_full_master.rds</code>) and step 6 (<code>ritu_final_master.rds</code>), so the two cohort levels come from one pipeline run and are identical in every variable definition.</p>
+<p><code>ritu_data.qmd</code> saves after both step 6 (<code>ritu_full_master.rds</code>) and step 7 (<code>ritu_final_master.rds</code>), so the two cohort levels come from one pipeline run and are identical in every variable definition.</p>
 <p>Details in <a href="./qmd/ritu_data.html">Data Management</a>.</p>
 </section>
 <section id="what-changed-relative-to-the-jiaxuan-project" class="level1">
@@ -356,7 +357,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </thead>
 <tbody>
 <tr class="odd">
-<td>Entire (943)</td>
+<td>Entire (942)</td>
 <td>198</td>
 <td>79</td>
 <td>AKI comfortably powered; CKD composite over-parameterised</td>
@@ -454,7 +455,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <tr class="header">
 <th>Outcome</th>
 <th>Definition</th>
-<th>Entire 943</th>
+<th>Entire 942</th>
 <th>Local/Early 322</th>
 </tr>
 </thead>
@@ -525,7 +526,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <thead>
 <tr class="header">
 <th>Mark</th>
-<th>n (of 943)</th>
+<th>n (of 942)</th>
 <th>Δ eGFR, median [IQR]</th>
 <th>Δ eGFR %, median [IQR]</th>
 </tr>
@@ -571,7 +572,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <thead>
 <tr class="header">
 <th>Model</th>
-<th>Entire 943</th>
+<th>Entire 942</th>
 <th>Local/Early 322</th>
 <th>Carbo 189</th>
 <th>AUC ≥ 3 142</th>

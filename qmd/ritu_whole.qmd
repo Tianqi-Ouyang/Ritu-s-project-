@@ -8,7 +8,7 @@ execute:
   message: false
 ---
 
-> **Ritu cohort — Local/Early stage only.** This page repeats the Jiaxuan whole-cohort analysis on the subset of patients with `tumor_stage == "Local/Early"` (stage I–II / local / neoadjuvant). All 621 advanced/metastatic patients are excluded, leaving **N = 322** (189 carboplatin, 133 cisplatin). `tumor_stage` is dropped from Table 1 and from every adjuster set because it is constant within this cohort. The exposure and the adjuster set are otherwise unchanged from the Jiaxuan project.
+> **Ritu cohort — Local/Early stage only.** This page repeats the Jiaxuan whole-cohort analysis on the subset of patients with `tumor_stage == "Local/Early"` (stage I–II / local / neoadjuvant). All 620 advanced/metastatic patients are excluded, leaving **N = 322** (189 carboplatin, 133 cisplatin). `tumor_stage` is dropped from Table 1 and from every adjuster set because it is constant within this cohort. The exposure and the adjuster set are otherwise unchanged from the Jiaxuan project.
 >
 > **Only the long-horizon kidney outcomes are modelled on this page.** AKI within 1 year and the CKD composite are carried through Fine-Gray competing-risk models in Section 4, with death at any time as the competing event. The 90-day adverse-event, hospitalization and 90-day-death models this page used to carry have been removed; those outcomes are still derived in [Data Management](ritu_data.qmd) and remain in the saved master, they are simply no longer modelled. **Read both models with their event counts in view** — 51 AKI and 26 CKD-composite events in 322 patients against ~20 covariate degrees of freedom, so both are over-parameterised. See `RITU_PROJECT.md`.
 
@@ -48,6 +48,7 @@ pptx_rel_prefix <- "../pptx/whole/"
 # the download link only when the .pptx was actually written.
 .pptx_written <- new.env()
 .pptx_pair    <- new.env()
+.pptx_obj     <- new.env()
 .docx_written <- new.env()
 
 # Relative path for Word-table download links from rendered docs/qmd/*.html
@@ -106,7 +107,11 @@ knitr::opts_chunk$set(fig.process = function(filename) {
     if (length(rels)) .pptx_written[[label]] <- rels
     return(filename)
   }
-  p <- tryCatch(ggplot2::last_plot(), error = function(e) NULL)
+  # A helper that composes panels (a CIF curve over its risk table) stashes
+  # the finished object here; last_plot() would return only the sub-plot that
+  # happened to be built last.
+  p <- .pptx_obj[[label]]
+  if (is.null(p)) p <- tryCatch(ggplot2::last_plot(), error = function(e) NULL)
   if (is.null(p) || !inherits(p, "ggplot")) return(filename)
   pptx_path <- file.path(pptx_dir, paste0(label, ".pptx"))
   if (.save_pptx(p, pptx_path)) {
@@ -277,13 +282,14 @@ dat <- dat %>%
     egfr_diff_pct_sens_cat20  = factor(
       ifelse(egfr_diff_pct_sens < -20, "< -20%", ">= -20%"),
       levels = c(">= -20%", "< -20%")),
-    # Quartiles of the same continuous exposure. ntile() gives 1 to the most
-    # negative quartile; Q4 (least discordant) is set as the reference level.
+    # Quartiles of the same continuous exposure, numbered so Q1 is the LEAST
+    # discordant quarter and Q4 the most. ntile() gives 1 to the most negative
+    # quartile, so the level order is reversed; Q1 is the reference level.
     egfr_diff_pct_sens_q4     = factor(
       dplyr::ntile(egfr_diff_pct_sens, 4), levels = 4:1,
-      labels = c("Q4 (least discordant)", "Q3", "Q2", "Q1 (most discordant)")),
+      labels = c("Q1 (least discordant)", "Q2", "Q3", "Q4 (most discordant)")),
     # "Survivor": still in follow-up beyond one year.
-    survivor_365              = days_last_follow_up > 365,
+    survivor_365              = days_fu_alive > 365,
     cockcroft_per10 = cockcroft / 10,
     ckd_epi_per10   = ckd_epi_gfr_cre_cys_unindex / 10
   )
@@ -326,8 +332,8 @@ t1 <- dat %>%
     eskd_defination_1, esrd_kt_after_ici, eskd_composite, ckd_composite,
     # Delta eGFR vs baseline at fixed marks (Section 5.16b). Negative =
     # decline. Closest creatinine within +/- 45 days of each mark.
-    delta_egfr_d90, delta_egfr_d180, delta_egfr_d360,
-    delta_egfr_pct_d90, delta_egfr_pct_d180, delta_egfr_pct_d360
+    delta_egfr_d90, delta_egfr_d180, delta_egfr_d365,
+    delta_egfr_pct_d90, delta_egfr_pct_d180, delta_egfr_pct_d365
   ) %>%
   tableone_mat(strata = "platin_group")
 
@@ -477,11 +483,11 @@ cat("\nSerial-creatinine AKI (rows) vs 90-day KDIGO AKI (columns):\n")
 print(table(`serial aki` = dat$aki, `AKI_kdigo_90days` = dat$AKI_kdigo_90days))
 ```
 
-## 2.3 Delta eGFR (creatinine) vs Baseline over Days 1-90 / 91-180 / 181-270 / 271-360
+## 2.3 Delta eGFR (creatinine) vs Baseline over Days 1-90 / 91-180 / 181-270 / 271-365
 
 Change in creatinine eGFR from `eGFR_CRE_baseline`, using the **median of
 every creatinine eGFR inside each window** — days 1-90, 91-180, 181-270 and
-271-360. Days run from `baseline_sample_date`. Built in Section 5.16b of
+271-365. Days run from `baseline_sample_date`. Built in Section 5.16b of
 [Data Management](ritu_data.qmd).
 
 > **Negative means decline.** `delta_egfr_d90` is eGFR at day 90 minus eGFR at
@@ -497,7 +503,7 @@ every creatinine eGFR inside each window** — days 1-90, 91-180, 181-270 and
 
 ```{r}
 #| label: ritu-delta-egfr
-dgfr_marks <- c(90, 180, 270, 360)
+dgfr_marks <- c(90, 180, 270, 365)
 
 dgfr_tbl <- purrr::map_dfr(dgfr_marks, function(mk) {
   d  <- dat[[paste0("delta_egfr_d", mk)]]
@@ -508,7 +514,7 @@ dgfr_tbl <- purrr::map_dfr(dgfr_marks, function(mk) {
   q3 <- function(x) sprintf("%.1f [%.1f, %.1f]",
          median(x), quantile(x, .25), quantile(x, .75))
   wl <- c("90" = "Days 1-90", "180" = "Days 91-180",
-          "270" = "Days 181-270", "360" = "Days 271-360")
+          "270" = "Days 181-270", "365" = "Days 271-365")
   tibble::tibble(
     Window = unname(wl[as.character(mk)]),
     n = sum(ok),
@@ -538,7 +544,7 @@ patients had and how far their follow-up reached.
 ```{r}
 #| label: ritu-delta-egfr-coverage
 .k <- dat$dgfr_avail_d90 + dat$dgfr_avail_d180 +
-      dat$dgfr_avail_d270 + dat$dgfr_avail_d360
+      dat$dgfr_avail_d270 + dat$dgfr_avail_d365
 cov_tbl <- tibble::tibble(
   `Windows with a value` = factor(.k, levels = 4:0,
     labels = c("All four", "Three", "Two", "One", "None"))) %>%
@@ -550,9 +556,9 @@ knitr::kable(.tbl_docx(cov_tbl), caption = sprintf(paste0(
   "N = %d."), nrow(dat)))
 
 per_window <- tibble::tibble(
-  Window = c("Days 1-90", "Days 91-180", "Days 181-270", "Days 271-360"),
+  Window = c("Days 1-90", "Days 91-180", "Days 181-270", "Days 271-365"),
   n = c(sum(dat$dgfr_avail_d90), sum(dat$dgfr_avail_d180),
-        sum(dat$dgfr_avail_d270), sum(dat$dgfr_avail_d360))) %>%
+        sum(dat$dgfr_avail_d270), sum(dat$dgfr_avail_d365))) %>%
   dplyr::mutate(`% of cohort` = round(100 * n / nrow(dat), 1))
 
 knitr::kable(.tbl_docx(per_window, "per_window"), caption = sprintf(paste0(
@@ -717,15 +723,15 @@ ggplot(diffsens_hist, aes(x = egfr_diff_pct_sens, fill = side)) +
 ## 3.5 eGFR Difference (sens) distribution — survivors cohort
 
 The same distribution as above, restricted to patients still in follow-up beyond
-one year (`days_last_follow_up > 365`) — the cohort the survivors models run on.
+one year (`days_fu_alive > 365`) — the cohort the survivors models run on.
 
 ```{r}
 #| label: ritu-egfr-diffsens-hist-surv
 #| fig-width: 8
 #| fig-height: 5
 diffsens_surv <- dat %>%
-  filter(!is.na(egfr_diff_pct_sens), !is.na(days_last_follow_up),
-         days_last_follow_up > 365) %>%
+  filter(!is.na(egfr_diff_pct_sens), !is.na(days_fu_alive),
+         days_fu_alive > 365) %>%
   mutate(side = ifelse(egfr_diff_pct_sens < 0, "neg", "pos"))
 
 ggplot(diffsens_surv, aes(x = egfr_diff_pct_sens, fill = side)) +
@@ -893,7 +899,7 @@ knitr::kable(.tbl_docx(recl, "direction"), caption = paste(
 ## 3.7 CKD Stage Reclassification — survivors only (follow-up > 365 days)
 
 The same reclassification restricted to patients followed beyond one year
-(`days_last_follow_up > 365`), the cohort the survivors models run on. Deaths
+(`days_fu_alive > 365`), the cohort the survivors models run on. Deaths
 in the first year fall disproportionately in the low-eGFR stages, so the
 all-patients figure above and this one need not reclassify in the same
 proportions.
@@ -902,7 +908,7 @@ proportions.
 #| label: ritu-ckd-stage-xtab-surv
 stg_surv <- dat %>%
   filter(!is.na(ckd_stage_cre), !is.na(ckd_stage_cre_cys),
-         !is.na(days_last_follow_up), days_last_follow_up > 365) %>%
+         !is.na(days_fu_alive), days_fu_alive > 365) %>%
   mutate(across(c(ckd_stage_cre, ckd_stage_cre_cys), droplevels))
 
 recl_surv <- stg_surv %>%
@@ -1134,7 +1140,10 @@ fg_model("cmp_time_ckd_composite", "cmp_status_ckd_composite", "egfr_diff_pct_se
 # 6 Survivors Cohort — Follow-up > 365 Days (Local/Early)
 
 > The Fine-Gray models above, rerun on patients still in follow-up beyond one
-> year (`days_last_follow_up > 365`). Adjusted for **`baseline_cre_egfr`**
+> year (`days_fu_alive > 365` — the REDCap last-follow-up date capped at the
+> RPDR `Date_Of_Death`, so a patient who died inside the first year cannot
+> appear here even when their last recorded contact is later).
+> Adjusted for **`baseline_cre_egfr`**
 > (indexed, mL/min/1.73m²); same exposure and competing event, only the cohort
 > changes.
 >
@@ -1148,7 +1157,7 @@ fg_model("cmp_time_ckd_composite", "cmp_status_ckd_composite", "egfr_diff_pct_se
 #| label: ritu-surv-enter
 dat_full_cohort <- dat
 dat <- dat_full_cohort %>%
-  filter(!is.na(days_last_follow_up), days_last_follow_up > 365) %>%
+  filter(!is.na(days_fu_alive), days_fu_alive > 365) %>%
   mutate(across(where(is.factor) & !starts_with("cmp_status_"), droplevels))
 
 surv_counts <- tibble::tibble(
@@ -1288,7 +1297,7 @@ fg_model("cmp_time_ckd_composite", "cmp_status_ckd_composite", "egfr_diff_pct_se
 ```
 
 The six models above, repeated on the **survivors cohort**
-(`days_last_follow_up > 365`). Same exposures, outcomes, adjusters and competing
+(`days_fu_alive > 365`). Same exposures, outcomes, adjusters and competing
 event; only the cohort changes. As in the survivors section earlier, this
 conditions on a post-baseline characteristic, so these are a restriction
 analysis rather than a sensitivity check.
@@ -1297,7 +1306,7 @@ analysis rather than a sensitivity check.
 #| label: ritu-binsurv-enter
 dat_full_cohort <- dat
 dat <- dat_full_cohort %>%
-  filter(!is.na(days_last_follow_up), days_last_follow_up > 365) %>%
+  filter(!is.na(days_fu_alive), days_fu_alive > 365) %>%
   mutate(across(where(is.factor) & !starts_with("cmp_status_"), droplevels))
 
 binsurv <- purrr::map_dfr(
@@ -1705,10 +1714,10 @@ ggplot(d_sex_r, aes(x = egfr_diff_pct, fill = sex, color = sex)) +
 ```
 
 
-# 10 360-Day Delta eGFR on the Binary eGFR Difference (sens) (Local/Early)
+# 10 365-Day Delta eGFR on the Binary eGFR Difference (sens) (Local/Early)
 
-> The outcome is `delta_egfr_d360` — the median creatinine eGFR over days
-> 271-360 minus baseline, in mL/min/1.73m², **negative = decline** (see the
+> The outcome is `delta_egfr_d365` — the median creatinine eGFR over days
+> 271-365 minus baseline, in mL/min/1.73m², **negative = decline** (see the
 > Delta eGFR table above). Only patients with at least one creatinine in that
 > window contribute, so every model in this section is complete-case on that
 > variable and its n is well below the cohort.
@@ -1717,13 +1726,13 @@ ggplot(d_sex_r, aes(x = egfr_diff_pct, fill = sex, color = sex)) +
 > and the stricter one at **− 30 %**. `< -10%` means the cystatin C eGFR sits
 > more than 10 % below the creatinine eGFR; `>= -10%` is the reference level.
 
-## 10.1 360-day delta eGFR by group — cut at − 10 %
+## 10.1 365-day delta eGFR by group — cut at − 10 %
 
 ```{r}
 #| label: ritu-cat-groups
 .grp_row <- function(d, lab) {
-  v <- d$delta_egfr_d360[!is.na(d$delta_egfr_d360)]
-  p <- d$delta_egfr_pct_d360[!is.na(d$delta_egfr_pct_d360)]
+  v <- d$delta_egfr_d365[!is.na(d$delta_egfr_d365)]
+  p <- d$delta_egfr_pct_d365[!is.na(d$delta_egfr_pct_d365)]
   tibble::tibble(
     Group = lab, n = length(v),
     `Delta eGFR, mean (SD)` = sprintf("%.1f (%.1f)", mean(v), sd(v)),
@@ -1736,12 +1745,12 @@ d0 <- dat %>% filter(egfr_diff_pct_sens_cat == ">= -10%")
 d1 <- dat %>% filter(egfr_diff_pct_sens_cat == "< -10%")
 grp_tbl <- dplyr::bind_rows(.grp_row(d0, ">= -10% (reference)"), .grp_row(d1, "< -10%"))
 
-.wt <- tryCatch(wilcox.test(delta_egfr_d360 ~ egfr_diff_pct_sens_cat, data = dat),
+.wt <- tryCatch(wilcox.test(delta_egfr_d365 ~ egfr_diff_pct_sens_cat, data = dat),
                 error = function(e) NULL)
-.tt <- tryCatch(t.test(delta_egfr_d360 ~ egfr_diff_pct_sens_cat, data = dat),
+.tt <- tryCatch(t.test(delta_egfr_d365 ~ egfr_diff_pct_sens_cat, data = dat),
                 error = function(e) NULL)
 knitr::kable(.tbl_docx(grp_tbl), caption = sprintf(paste0(
-  "360-day delta eGFR by binary eGFR difference (sens). Negative = decline. ",
+  "365-day delta eGFR by binary eGFR difference (sens). Negative = decline. ",
   "Wilcoxon p = %s; Welch t-test p = %s."),
   if (is.null(.wt)) "—" else format.pval(.wt$p.value, digits = 3),
   if (is.null(.tt)) "—" else format.pval(.tt$p.value, digits = 3)))
@@ -1755,7 +1764,7 @@ race-free creatinine indexed to body surface area (mL/min/1.73m²). Coefficients
 365-day eGFR change: a negative coefficient on `< -10%` means that group
 declined further.
 
-[📄 Download Word table](../tables/whole/sec10_lm_d360.docx)
+[📄 Download Word table](../tables/whole/sec10_lm_d365.docx)
 
 ```{r}
 #| label: ritu-cat-lm
@@ -1766,43 +1775,43 @@ declined further.
   else .adj_set(NULL, egfr_adj)
 }
 
-lm_d360 <- function(pred_var, egfr_adj = "cre_idx", docx_name = NULL) {
+lm_d365 <- function(pred_var, egfr_adj = "cre_idx", docx_name = NULL) {
   adj  <- .adj_for(pred_var, egfr_adj)
   vars <- c(pred_var, adj)
-  fmla <- as.formula(paste("delta_egfr_d360 ~", paste(vars, collapse = " + ")))
+  fmla <- as.formula(paste("delta_egfr_d365 ~", paste(vars, collapse = " + ")))
   tbl_mv <- lm(fmla, data = dat) %>%
     tbl_regression(pvalue_fun = function(x) style_pvalue(x, digits = 3)) %>%
     add_n()
   tbl_uv <- tbl_uvregression(
-    data = dat %>% dplyr::select(dplyr::all_of(c("delta_egfr_d360", vars))),
-    method = lm, y = delta_egfr_d360,
+    data = dat %>% dplyr::select(dplyr::all_of(c("delta_egfr_d365", vars))),
+    method = lm, y = delta_egfr_d365,
     pvalue_fun = function(x) style_pvalue(x, digits = 3))
   out <- tbl_merge(tbls = list(tbl_uv, tbl_mv),
                    tab_spanner = c("**Univariable**", "**Multivariable**"))
   if (!is.null(docx_name)) save_tbl_docx(out, docx_name)
   out
 }
-lm_d360 <- .wrap_tbl(lm_d360)
+lm_d365 <- .wrap_tbl(lm_d365)
 
-lm_d360("egfr_diff_pct_sens_cat", docx_name = "sec10_lm_d360")
+lm_d365("egfr_diff_pct_sens_cat", docx_name = "sec10_lm_d365")
 ```
 
 ## 10.3 Linear model — cut at − 10 % (Local/Early, survivors)
 
-[📄 Download Word table](../tables/whole/sec10_lm_d360_surv.docx)
+[📄 Download Word table](../tables/whole/sec10_lm_d365_surv.docx)
 
 ```{r}
 #| label: ritu-cat-lm-surv
 dat_full_cohort <- dat
 dat <- dat_full_cohort %>%
-  filter(!is.na(days_last_follow_up), days_last_follow_up > 365) %>%
+  filter(!is.na(days_fu_alive), days_fu_alive > 365) %>%
   mutate(across(where(is.factor) & !starts_with("cmp_status_"), droplevels))
-out <- lm_d360("egfr_diff_pct_sens_cat", docx_name = "sec10_lm_d360_surv")
+out <- lm_d365("egfr_diff_pct_sens_cat", docx_name = "sec10_lm_d365_surv")
 dat <- dat_full_cohort
 out
 ```
 
-## 10.4 360-day delta eGFR by group — intermediate cut at − 20 %
+## 10.4 365-day delta eGFR by group — intermediate cut at − 20 %
 
 ```{r}
 #| label: ritu-cat20-groups
@@ -1810,12 +1819,12 @@ f0 <- dat %>% filter(egfr_diff_pct_sens_cat20 == ">= -20%")
 f1 <- dat %>% filter(egfr_diff_pct_sens_cat20 == "< -20%")
 grp20 <- dplyr::bind_rows(.grp_row(f0, ">= -20% (reference)"), .grp_row(f1, "< -20%"))
 
-.wt20 <- tryCatch(wilcox.test(delta_egfr_d360 ~ egfr_diff_pct_sens_cat20, data = dat),
+.wt20 <- tryCatch(wilcox.test(delta_egfr_d365 ~ egfr_diff_pct_sens_cat20, data = dat),
                   error = function(e) NULL)
-.tt20 <- tryCatch(t.test(delta_egfr_d360 ~ egfr_diff_pct_sens_cat20, data = dat),
+.tt20 <- tryCatch(t.test(delta_egfr_d365 ~ egfr_diff_pct_sens_cat20, data = dat),
                   error = function(e) NULL)
 knitr::kable(grp20, caption = sprintf(paste0(
-  "360-day delta eGFR by the intermediate -20 %% cut. Negative = decline. ",
+  "365-day delta eGFR by the intermediate -20 %% cut. Negative = decline. ",
   "Wilcoxon p = %s; Welch t-test p = %s."),
   if (is.null(.wt20)) "—" else format.pval(.wt20$p.value, digits = 3),
   if (is.null(.tt20)) "—" else format.pval(.tt20$p.value, digits = 3)))
@@ -1823,29 +1832,29 @@ knitr::kable(grp20, caption = sprintf(paste0(
 
 ## 10.5 Linear model — cut at − 20 % (Local/Early, all patients)
 
-[📄 Download Word table](../tables/whole/sec10_lm_d360_c20.docx)
+[📄 Download Word table](../tables/whole/sec10_lm_d365_c20.docx)
 
 ```{r}
 #| label: ritu-cat20-lm
-lm_d360("egfr_diff_pct_sens_cat20", docx_name = "sec10_lm_d360_c20")
+lm_d365("egfr_diff_pct_sens_cat20", docx_name = "sec10_lm_d365_c20")
 ```
 
 ## 10.6 Linear model — cut at − 20 % (Local/Early, survivors)
 
-[📄 Download Word table](../tables/whole/sec10_lm_d360_c20_surv.docx)
+[📄 Download Word table](../tables/whole/sec10_lm_d365_c20_surv.docx)
 
 ```{r}
 #| label: ritu-cat20-lm-surv
 dat_full_cohort <- dat
 dat <- dat_full_cohort %>%
-  filter(!is.na(days_last_follow_up), days_last_follow_up > 365) %>%
+  filter(!is.na(days_fu_alive), days_fu_alive > 365) %>%
   mutate(across(where(is.factor) & !starts_with("cmp_status_"), droplevels))
-out20 <- lm_d360("egfr_diff_pct_sens_cat20", docx_name = "sec10_lm_d360_c20_surv")
+out20 <- lm_d365("egfr_diff_pct_sens_cat20", docx_name = "sec10_lm_d365_c20_surv")
 dat <- dat_full_cohort
 out20
 ```
 
-## 10.7 360-day delta eGFR by group — stricter cut at − 30 %
+## 10.7 365-day delta eGFR by group — stricter cut at − 30 %
 
 ```{r}
 #| label: ritu-cat30-groups
@@ -1853,12 +1862,12 @@ e0 <- dat %>% filter(egfr_diff_pct_sens_cat30 == ">= -30%")
 e1 <- dat %>% filter(egfr_diff_pct_sens_cat30 == "< -30%")
 grp30 <- dplyr::bind_rows(.grp_row(e0, ">= -30% (reference)"), .grp_row(e1, "< -30%"))
 
-.wt30 <- tryCatch(wilcox.test(delta_egfr_d360 ~ egfr_diff_pct_sens_cat30, data = dat),
+.wt30 <- tryCatch(wilcox.test(delta_egfr_d365 ~ egfr_diff_pct_sens_cat30, data = dat),
                   error = function(e) NULL)
-.tt30 <- tryCatch(t.test(delta_egfr_d360 ~ egfr_diff_pct_sens_cat30, data = dat),
+.tt30 <- tryCatch(t.test(delta_egfr_d365 ~ egfr_diff_pct_sens_cat30, data = dat),
                   error = function(e) NULL)
 knitr::kable(grp30, caption = sprintf(paste0(
-  "360-day delta eGFR by the stricter -30 %% cut. Negative = decline. ",
+  "365-day delta eGFR by the stricter -30 %% cut. Negative = decline. ",
   "Wilcoxon p = %s; Welch t-test p = %s."),
   if (is.null(.wt30)) "—" else format.pval(.wt30$p.value, digits = 3),
   if (is.null(.tt30)) "—" else format.pval(.tt30$p.value, digits = 3)))
@@ -1866,24 +1875,24 @@ knitr::kable(grp30, caption = sprintf(paste0(
 
 ## 10.8 Linear model — cut at − 30 % (Local/Early, all patients)
 
-[📄 Download Word table](../tables/whole/sec10_lm_d360_c30.docx)
+[📄 Download Word table](../tables/whole/sec10_lm_d365_c30.docx)
 
 ```{r}
 #| label: ritu-cat30-lm
-lm_d360("egfr_diff_pct_sens_cat30", docx_name = "sec10_lm_d360_c30")
+lm_d365("egfr_diff_pct_sens_cat30", docx_name = "sec10_lm_d365_c30")
 ```
 
 ## 10.9 Linear model — cut at − 30 % (Local/Early, survivors)
 
-[📄 Download Word table](../tables/whole/sec10_lm_d360_c30_surv.docx)
+[📄 Download Word table](../tables/whole/sec10_lm_d365_c30_surv.docx)
 
 ```{r}
 #| label: ritu-cat30-lm-surv
 dat_full_cohort <- dat
 dat <- dat_full_cohort %>%
-  filter(!is.na(days_last_follow_up), days_last_follow_up > 365) %>%
+  filter(!is.na(days_fu_alive), days_fu_alive > 365) %>%
   mutate(across(where(is.factor) & !starts_with("cmp_status_"), droplevels))
-out30 <- lm_d360("egfr_diff_pct_sens_cat30", docx_name = "sec10_lm_d360_c30_surv")
+out30 <- lm_d365("egfr_diff_pct_sens_cat30", docx_name = "sec10_lm_d365_c30_surv")
 dat <- dat_full_cohort
 out30
 ```
@@ -1893,11 +1902,11 @@ out30
 
 > The same continuous exposure as the Fine-Gray sections above, entered as
 > **quartiles** instead of a binary cut or a per-10-point slope.
-> `egfr_diff_pct_sens_q4` is built with `dplyr::ntile()`, so Q1 holds the most
-> discordant quarter (cystatin C furthest below creatinine) and Q4 the least.
-> **Q4 is the reference level**, so each ratio reads against the least
-> discordant quarter and a value above 1 means more discordance carries more
-> risk.
+> `egfr_diff_pct_sens_q4` is built with `dplyr::ntile()` and numbered so that
+> **Q1 is the least discordant** quarter and **Q4 the most** — Q4 is where
+> cystatin C sits furthest below creatinine. **Q1 is the reference level**, so
+> each ratio reads against the least discordant quarter and a value above 1
+> means more discordance carries more risk.
 >
 > Same two outcomes, same competing event (death at any time), same
 > multivariable set and the same kidney adjuster `baseline_cre_egfr` as
@@ -1921,7 +1930,7 @@ q_tbl <- dat %>%
 
 knitr::kable(q_tbl, caption = sprintf(paste0(
   "Quartiles of eGFR difference (sens), N = %d with a non-missing value. ",
-  "Q4 (least discordant) is the reference level in every model below."),
+  "Q1 (least discordant) is the reference level in every model below."),
   sum(!is.na(dat$egfr_diff_pct_sens_q4))))
 ```
 
@@ -1953,7 +1962,7 @@ fg_model("cmp_time_ckd_composite", "cmp_status_ckd_composite", "egfr_diff_pct_se
 #| label: ritu-q4-aki-surv
 dat_full_cohort <- dat
 dat <- dat_full_cohort %>%
-  filter(!is.na(days_last_follow_up), days_last_follow_up > 365) %>%
+  filter(!is.na(days_fu_alive), days_fu_alive > 365) %>%
   mutate(across(where(is.factor) & !starts_with("cmp_status_"), droplevels))
 q_aki_surv <- fg_model("cmp_time_aki_365", "cmp_status_aki_365",
                        "egfr_diff_pct_sens_q4", egfr_adj = "cre_idx",
@@ -1970,7 +1979,7 @@ q_aki_surv
 #| label: ritu-q4-ckd-surv
 dat_full_cohort <- dat
 dat <- dat_full_cohort %>%
-  filter(!is.na(days_last_follow_up), days_last_follow_up > 365) %>%
+  filter(!is.na(days_fu_alive), days_fu_alive > 365) %>%
   mutate(across(where(is.factor) & !starts_with("cmp_status_"), droplevels))
 q_ckd_surv <- fg_model("cmp_time_ckd_composite", "cmp_status_ckd_composite",
                        "egfr_diff_pct_sens_q4", egfr_adj = "cre_idx",
@@ -2011,8 +2020,8 @@ PAL_RAMP <- c("#1F78B4", "#FFD92F", "#FF7F00", "#E31A1C")
   grDevices::colorRampPalette(PAL_RAMP)(n)
 }
 
-PAL_Q4 <- stats::setNames(PAL_RAMP, c("Q4 (least discordant)", "Q3", "Q2",
-                                      "Q1 (most discordant)"))
+PAL_Q4 <- stats::setNames(PAL_RAMP, c("Q1 (least discordant)", "Q2", "Q3",
+                                      "Q4 (most discordant)"))
 
 # g-formula standardisation. Set the quartile dummies of the fitted design
 # matrix to one level for every patient, predict each patient's CIF, average
@@ -2035,7 +2044,8 @@ PAL_Q4 <- stats::setNames(PAL_RAMP, c("Q4 (least discordant)", "Q3", "Q2",
 
 # Fit the adjusted Fine-Gray model exactly as fg_model() does, standardise it,
 # and bootstrap the whole pipeline for the band.
-.cif_q4 <- function(time_var, status_var, d = dat, boot = CIF_BOOT) {
+.cif_q4 <- function(time_var, status_var, d = dat, boot = CIF_BOOT,
+                    xmax = Inf) {
   pred <- "egfr_diff_pct_sens_q4"
   # .adj_set() takes pred_var on the whole / entire pages and not on the
   # carboplatin ones, so call whichever signature this page defines.
@@ -2047,8 +2057,10 @@ PAL_Q4 <- stats::setNames(PAL_RAMP, c("Q4 (least discordant)", "Q3", "Q2",
   fit <- tidycmprsk::crr(fml, failcode = 1, data = cc)
   lv  <- levels(droplevels(cc[[pred]]))
   # Run to the follow-up horizon, not the last event: the CIF is flat after
-  # the last event, and this keeps paired panels on one x-axis.
-  tg  <- seq(0, max(cc[[time_var]]), length.out = 200)
+  # the last event, and this keeps paired panels on one x-axis. xmax cuts the
+  # window that is drawn; the model is still fitted on all of the follow-up.
+  tmax <- min(max(cc[[time_var]]), xmax)
+  tg  <- seq(0, tmax, length.out = 200)
   est <- .cif_std(fit, lv, tg, pred)
   nrw <- length(lv) * length(tg)
   bs  <- vapply(seq_len(boot), function(b) tryCatch({
@@ -2060,6 +2072,20 @@ PAL_Q4 <- stats::setNames(PAL_RAMP, c("Q4 (least discordant)", "Q3", "Q2",
   est$hi <- if (any(ok)) apply(bs[, ok, drop = FALSE], 1, stats::quantile, .975) else NA_real_
   attr(est, "meta") <- list(n = nrow(cc), ev = sum(cc[[status_var]] == 1),
                             cmp = sum(cc[[status_var]] == 2), nb = sum(ok))
+  # Number still under observation at each axis tick, counted in the quartile
+  # each patient is actually in. The curves are standardised over the whole
+  # cohort; these are the observed denominators behind them.
+  step <- if (tmax <= 400) 90 else if (tmax <= 800) 180 else 365
+  rb   <- seq(0, tmax, by = step)
+  # Label the horizon itself rather than the round multiple just short of it:
+  # 365, not 360, on a one-year panel; 730, not 720, on a two-year one.
+  if (tmax - max(rb) > step / 3) rb <- c(rb, tmax)
+  else if (length(rb) > 1) rb[length(rb)] <- tmax
+  attr(est, "risk") <- dplyr::bind_rows(lapply(lv, function(l) {
+    tv <- cc[[time_var]][as.character(cc[[pred]]) == l]
+    tibble::tibble(Quartile = factor(l, levels = lv), time = rb,
+                   n = vapply(rb, function(t) sum(tv >= t), integer(1)))
+  }))
   est
 }
 
@@ -2079,7 +2105,17 @@ PAL_Q4 <- stats::setNames(PAL_RAMP, c("Q4 (least discordant)", "Q3", "Q2",
               m$nb, 100 * bw)
     else
       sprintf("Model-standardised; band = pointwise 95%% from %d bootstraps", m$nb)
-  ggplot(x, aes(time, cif, color = Quartile, fill = Quartile)) +
+  r    <- attr(x, "risk")
+  rb   <- sort(unique(r$time))
+  xtop <- max(x$time)
+  # One scale object cannot be shared between two plots without the two
+  # training a common range, so build a fresh one for each panel.
+  # oob_keep: the end-of-curve labels are nudged past the last day, and a hard
+  # limit would drop them instead of letting the expansion make room.
+  xsc  <- function() scale_x_continuous(breaks = rb, limits = c(0, xtop),
+                                        oob = scales::oob_keep,
+                                        expand = expansion(mult = c(0.01, 0.09)))
+  p1 <- ggplot(x, aes(time, cif, color = Quartile, fill = Quartile)) +
     (if (wide) NULL else
        geom_ribbon(aes(ymin = lo, ymax = hi), alpha = 0.13, color = NA)) +
     geom_step(linewidth = 0.9) +
@@ -2087,31 +2123,47 @@ PAL_Q4 <- stats::setNames(PAL_RAMP, c("Q4 (least discordant)", "Q3", "Q2",
       direction = "y", hjust = 0, nudge_x = 6, size = 3.5, fontface = "bold",
       segment.color = NA, show.legend = FALSE) +
     scale_color_manual(values = PAL_Q4) + scale_fill_manual(values = PAL_Q4) +
-    scale_x_continuous(expand = expansion(mult = c(0.01, 0.09))) +
+    xsc() +
     scale_y_continuous(labels = scales::percent_format(accuracy = 1),
                        expand = expansion(mult = c(0, 0.05))) +
     labs(title = ttl, subtitle = sprintf("%s | N = %d, %d events, %d competing deaths\n%s",
            sub, m$n, m$ev, m$cmp, note),
-         x = "Days from baseline", y = "Adjusted cumulative incidence",
+         x = NULL, y = "Adjusted cumulative incidence",
          color = NULL, fill = NULL) +
     theme_minimal(base_size = 13) +
     theme(legend.position = "bottom", plot.title = element_text(face = "bold"),
-          panel.grid.minor = element_blank())
+          panel.grid.minor = element_blank(), axis.text.x = element_blank())
+  lv   <- levels(r$Quartile)
+  p2 <- ggplot(r, aes(time, factor(Quartile, levels = rev(lv)))) +
+    geom_text(aes(label = n, color = Quartile), size = 3.4, show.legend = FALSE) +
+    scale_color_manual(values = PAL_Q4) + xsc() +
+    scale_y_discrete(labels = stats::setNames(substr(lv, 1, 2), lv)) +
+    labs(x = "Days from baseline", y = NULL, subtitle = "Number at risk") +
+    theme_minimal(base_size = 13) +
+    theme(panel.grid = element_blank(), axis.ticks.y = element_blank(),
+          plot.subtitle = element_text(size = 10, face = "bold"),
+          axis.text.y = element_text(size = 9.5, hjust = 0))
+  (p1 / p2) + patchwork::plot_layout(heights = c(1, 0.3))
 }
 
 # Survivors subset, the same definition the Section 11.4 / 11.5 models use.
 .surv_cohort <- function(d = dat) d %>%
-  filter(!is.na(days_last_follow_up), days_last_follow_up > 365) %>%
+  filter(!is.na(days_fu_alive), days_fu_alive > 365) %>%
   mutate(across(where(is.factor) & !starts_with("cmp_status_"), droplevels))
 
-.cif_fig <- .wrap_plot(function(time_var, status_var, ttl, sub, d = dat)
-  .cif_plot(.cif_q4(time_var, status_var, d), ttl, sub))
+.cif_fig <- .wrap_plot(function(time_var, status_var, ttl, sub, d = dat,
+                                xmax = Inf) {
+  p  <- .cif_plot(.cif_q4(time_var, status_var, d, xmax = xmax), ttl, sub)
+  lb <- knitr::opts_current$get("label")
+  if (!is.null(lb)) .pptx_obj[[lb]] <- p
+  p
+})
 ```
 
 ```{r}
 #| label: ritu-q4-cif-aki
 #| fig-width: 9
-#| fig-height: 5.5
+#| fig-height: 7.5
 .cif_fig("cmp_time_aki_365", "cmp_status_aki_365",
          "Adjusted cumulative incidence of AKI within 1 year",
          "Local/Early, all patients")
@@ -2120,16 +2172,20 @@ PAL_Q4 <- stats::setNames(PAL_RAMP, c("Q4 (least discordant)", "Q3", "Q2",
 ## 11.7 Adjusted Cumulative Incidence — CKD Composite (Local/Early, all patients)
 
 The same standardisation applied to the Section 11.3 model. The CKD composite
-runs to the last creatinine rather than stopping at one year, so the x-axis
-reaches further and the competing-death count is larger.
+runs to the last creatinine rather than stopping at one year, so the
+competing-death count is larger than in the AKI panel above. The curve is
+**drawn to day 730**: the model is fitted on all of the follow-up, and only the
+window shown is cut at two years, past which the cohort thins out. The row of
+counts under the panel is how many patients each quartile still has under
+observation at that day.
 
 ```{r}
 #| label: ritu-q4-cif-ckd
 #| fig-width: 9
-#| fig-height: 5.5
+#| fig-height: 7.5
 .cif_fig("cmp_time_ckd_composite", "cmp_status_ckd_composite",
          "Adjusted cumulative incidence of the CKD composite",
-         "Local/Early, all patients")
+         "Local/Early, all patients", xmax = 730)
 ```
 
 ## 11.8 Adjusted Cumulative Incidence — AKI within 1 Year (Local/Early, survivors)
@@ -2145,7 +2201,7 @@ side rather than one replacing the other.
 ```{r}
 #| label: ritu-q4-cif-aki-surv
 #| fig-width: 9
-#| fig-height: 5.5
+#| fig-height: 7.5
 .cif_fig("cmp_time_aki_365", "cmp_status_aki_365",
          "Adjusted cumulative incidence of AKI within 1 year",
          "Local/Early, survivors", d = .surv_cohort())
@@ -2155,77 +2211,77 @@ side rather than one replacing the other.
 
 The Section 11.7 standardisation applied to the same survivors cohort. The
 CKD composite runs past one year, so unlike the AKI panel above it retains a
-substantial competing-death count.
+substantial competing-death count. Drawn to day 730, as in Section 11.7.
 
 ```{r}
 #| label: ritu-q4-cif-ckd-surv
 #| fig-width: 9
-#| fig-height: 5.5
+#| fig-height: 7.5
 .cif_fig("cmp_time_ckd_composite", "cmp_status_ckd_composite",
          "Adjusted cumulative incidence of the CKD composite",
-         "Local/Early, survivors", d = .surv_cohort())
+         "Local/Early, survivors", d = .surv_cohort(), xmax = 730)
 ```
 
-## 11.10 360-Day Delta eGFR by Quartile
+## 11.10 365-Day Delta eGFR by Quartile
 
 ```{r}
 #| label: ritu-q4-groups
 qd <- dat %>%
-  filter(!is.na(egfr_diff_pct_sens_q4), !is.na(delta_egfr_d360)) %>%
+  filter(!is.na(egfr_diff_pct_sens_q4), !is.na(delta_egfr_d365)) %>%
   group_by(Quartile = egfr_diff_pct_sens_q4) %>%
   summarise(n = n(),
             `Delta eGFR, mean (SD)` = sprintf("%.1f (%.1f)",
-                                              mean(delta_egfr_d360), sd(delta_egfr_d360)),
+                                              mean(delta_egfr_d365), sd(delta_egfr_d365)),
             `Delta eGFR, median [IQR]` = sprintf("%.1f [%.1f, %.1f]",
-              median(delta_egfr_d360), quantile(delta_egfr_d360, .25),
-              quantile(delta_egfr_d360, .75)),
+              median(delta_egfr_d365), quantile(delta_egfr_d365, .25),
+              quantile(delta_egfr_d365, .75)),
             .groups = "drop")
 
-.kw <- tryCatch(kruskal.test(delta_egfr_d360 ~ egfr_diff_pct_sens_q4, data = dat),
+.kw <- tryCatch(kruskal.test(delta_egfr_d365 ~ egfr_diff_pct_sens_q4, data = dat),
                 error = function(e) NULL)
 knitr::kable(qd, caption = sprintf(paste0(
-  "360-day delta eGFR by quartile of eGFR difference (sens). Negative = ",
+  "365-day delta eGFR by quartile of eGFR difference (sens). Negative = ",
   "decline. Kruskal-Wallis p = %s."),
   if (is.null(.kw)) "—" else format.pval(.kw$p.value, digits = 3)))
 ```
 
-## 11.11 Linear model — 360-day delta eGFR on quartiles (Local/Early, all patients)
+## 11.11 Linear model — 365-day delta eGFR on quartiles (Local/Early, all patients)
 
-[📄 Download Word table](../tables/whole/sec11_lm_d360_q4.docx)
+[📄 Download Word table](../tables/whole/sec11_lm_d365_q4.docx)
 
 ```{r}
 #| label: ritu-q4-lm
-lm_d360("egfr_diff_pct_sens_q4", docx_name = "sec11_lm_d360_q4")
+lm_d365("egfr_diff_pct_sens_q4", docx_name = "sec11_lm_d365_q4")
 ```
 
-## 11.12 Linear model — 360-day delta eGFR on quartiles (Local/Early, survivors)
+## 11.12 Linear model — 365-day delta eGFR on quartiles (Local/Early, survivors)
 
-[📄 Download Word table](../tables/whole/sec11_lm_d360_q4_surv.docx)
+[📄 Download Word table](../tables/whole/sec11_lm_d365_q4_surv.docx)
 
 ```{r}
 #| label: ritu-q4-lm-surv
 dat_full_cohort <- dat
 dat <- dat_full_cohort %>%
-  filter(!is.na(days_last_follow_up), days_last_follow_up > 365) %>%
+  filter(!is.na(days_fu_alive), days_fu_alive > 365) %>%
   mutate(across(where(is.factor) & !starts_with("cmp_status_"), droplevels))
-q_lm_surv <- lm_d360("egfr_diff_pct_sens_q4", docx_name = "sec11_lm_d360_q4_surv")
+q_lm_surv <- lm_d365("egfr_diff_pct_sens_q4", docx_name = "sec11_lm_d365_q4_surv")
 dat <- dat_full_cohort
 q_lm_surv
 ```
 
-# 12 Linear Mixed Model — Creatinine eGFR Slope over Days 0-360 (Local/Early)
+# 12 Linear Mixed Model — Creatinine eGFR Slope over Days 0-365 (Local/Early)
 
-> **What this section adds.** The 360-Day Delta eGFR section compares one number
-> per patient: the median creatinine eGFR over days 271-360 minus baseline. That
+> **What this section adds.** The 365-Day Delta eGFR section compares one number
+> per patient: the median creatinine eGFR over days 271-365 minus baseline. That
 > needs a creatinine in the final window, which only part of the cohort has, so
 > those models are complete-case on a single difference. This section instead
-> fits a **linear mixed model** to every creatinine eGFR in days 0-360, so each
+> fits a **linear mixed model** to every creatinine eGFR in days 0-365, so each
 > patient contributes whatever measurements they have and nobody is dropped for
 > missing the last window. Both are kept — they answer related but different
 > questions, and it is worth seeing whether they agree.
 >
 > **Data.** One row per creatinine eGFR. Day 0 is `eGFR_CRE_baseline`; every
-> later row is a post-baseline creatinine inside days 1-360, read from
+> later row is a post-baseline creatinine inside days 1-365, read from
 > `ritu_cre_traj.rds` (Section 5.16b of [Data Management](ritu_data.qmd)).
 > Patients with no post-baseline creatinine in that span are not in the model.
 > Time is in **years** (`time_yr = day / 365`), so every coefficient below is
@@ -2250,7 +2306,7 @@ q_lm_surv
 >   the outcome's own first observation; the random intercept already absorbs
 >   where each patient starts. Everywhere else on this page the kidney adjuster
 >   is still `baseline_cre_egfr`.
-> - The slope is **one straight line** across days 0-360. The observed group
+> - The slope is **one straight line** across days 0-365. The observed group
 >   means are close to flat for the first six months and then fall (Section
 >   2.3), so a single line averages an early plateau with a later decline.
 >   Read it as the average rate over the year, not as a constant one.
@@ -2262,7 +2318,7 @@ q_lm_surv
 
 ```{r}
 #| label: ritu-lmm-setup
-# Long-format creatinine eGFR, one row per post-baseline value in days 1-360.
+# Long-format creatinine eGFR, one row per post-baseline value in days 1-365.
 # Written by ritu_data.qmd, which keeps it out of the one-row-per-patient
 # masters. Keyed by EMPI only, so this page joins its own cohort to it.
 lmm_traj_all <- readRDS("ritu_cre_traj.rds")
@@ -2357,7 +2413,7 @@ lmm_slope <- .wrap_tbl(lmm_slope)
 .lmm_k <- as.integer(table(.lmm_n$EMPI)) - 1L   # minus the day-0 row
 knitr::kable(tibble::tibble(
   Quantity = c("Patients in this cohort",
-               "Patients with >= 1 creatinine in days 1-360",
+               "Patients with >= 1 creatinine in days 1-365",
                "eGFR values in the model (incl. day 0)",
                "Post-baseline values per patient, median [IQR]",
                "Patients with >= 4 post-baseline values"),
@@ -2399,8 +2455,8 @@ points are only there to show the raw data behind it.
       a <- a + b[[paste0(pred_var, lv[k])]]
       s <- s + b[[paste0("time_yr:", pred_var, lv[k])]]
     }
-    tibble::tibble(grp = factor(lv[k], levels = lv), cre_day = c(0, 360),
-                   fit = a + s * c(0, 360) / 365)
+    tibble::tibble(grp = factor(lv[k], levels = lv), cre_day = c(0, 365),
+                   fit = a + s * c(0, 365) / 365)
   }))
   obs <- d %>%
     mutate(grp = .data[[pred_var]],
@@ -2417,7 +2473,7 @@ points are only there to show the raw data behind it.
                   width = 8, linewidth = 0.5) +
     geom_point(data = obs, aes(mid, m, color = grp), size = 2.2) +
     scale_color_manual(values = .pal_n(length(lv)), name = NULL) +
-    scale_x_continuous(breaks = seq(0, 360, 60)) +
+    scale_x_continuous(breaks = c(seq(0, 300, 60), 365)) +
     labs(title = ttl, x = "Days from baseline",
          y = "Creatinine eGFR (mL/min/1.73m²)") +
     theme_minimal(base_size = 14) + theme(legend.position = "top")
@@ -2447,7 +2503,7 @@ m
 #| label: ritu-lmm-cat10-surv
 dat_full_cohort <- dat
 dat <- dat_full_cohort %>%
-  filter(!is.na(days_last_follow_up), days_last_follow_up > 365) %>%
+  filter(!is.na(days_fu_alive), days_fu_alive > 365) %>%
   mutate(across(where(is.factor) & !starts_with("cmp_status_"), droplevels))
 m <- lmm_slope("egfr_diff_pct_sens_cat", docx_name = "sec12_lmm_cat10_surv")
 dat <- dat_full_cohort
@@ -2474,7 +2530,7 @@ m
 #| label: ritu-lmm-cat20-surv
 dat_full_cohort <- dat
 dat <- dat_full_cohort %>%
-  filter(!is.na(days_last_follow_up), days_last_follow_up > 365) %>%
+  filter(!is.na(days_fu_alive), days_fu_alive > 365) %>%
   mutate(across(where(is.factor) & !starts_with("cmp_status_"), droplevels))
 m <- lmm_slope("egfr_diff_pct_sens_cat20", docx_name = "sec12_lmm_cat20_surv")
 dat <- dat_full_cohort
@@ -2501,7 +2557,7 @@ m
 #| label: ritu-lmm-cat30-surv
 dat_full_cohort <- dat
 dat <- dat_full_cohort %>%
-  filter(!is.na(days_last_follow_up), days_last_follow_up > 365) %>%
+  filter(!is.na(days_fu_alive), days_fu_alive > 365) %>%
   mutate(across(where(is.factor) & !starts_with("cmp_status_"), droplevels))
 m <- lmm_slope("egfr_diff_pct_sens_cat30", docx_name = "sec12_lmm_cat30_surv")
 dat <- dat_full_cohort
@@ -2528,7 +2584,7 @@ m
 #| label: ritu-lmm-q4-surv
 dat_full_cohort <- dat
 dat <- dat_full_cohort %>%
-  filter(!is.na(days_last_follow_up), days_last_follow_up > 365) %>%
+  filter(!is.na(days_fu_alive), days_fu_alive > 365) %>%
   mutate(across(where(is.factor) & !starts_with("cmp_status_"), droplevels))
 m <- lmm_slope("egfr_diff_pct_sens_q4", docx_name = "sec12_lmm_q4_surv")
 dat <- dat_full_cohort
@@ -2572,7 +2628,7 @@ lmm_slope("egfr_diff_pct_sens_per10", docx_name = "sec12_lmm_cont")
 > **What is plotted.** Mean creatinine eGFR with a 95 % confidence interval
 > (mean ± 1.96 × SE) at baseline
 > and at each of the four windows — `eGFR_CRE_baseline`, then the medians over
-> days 1-90, 91-180, 181-270 and 271-360 built in Section 2.3. The y axis is
+> days 1-90, 91-180, 181-270 and 271-365 built in Section 2.3. The y axis is
 > the creatinine eGFR throughout; serial cystatin C is not available, so the
 > Cr-Cys stage is a **baseline** grouping, not a repeated measure.
 >
@@ -2624,19 +2680,21 @@ TREND_MIN_N <- 11
 
 TREND_MARKS <- c(BL = "eGFR_CRE_baseline", "90" = "eGFR_CRE_d90",
                  "180" = "eGFR_CRE_d180", "270" = "eGFR_CRE_d270",
-                 "360" = "eGFR_CRE_d360")
+                 "365" = "eGFR_CRE_d365")
 
 # Day each window closes, used to stop carrying forward at death.
-TREND_CLOSE <- c(BL = 0, "90" = 90, "180" = 180, "270" = 270, "360" = 360)
+TREND_CLOSE <- c(BL = 0, "90" = 90, "180" = 180, "270" = 270, "365" = 365)
 
 # Last observation carried forward: a patient with no creatinine inside a window
 # keeps the value from their most recent earlier window. Baseline is present for
 # everyone in a group, so after carrying the only patients still absent from a
 # mark are those who died on or before it. kc counts how many of a mark's values
 # are carried rather than measured in that window.
-.trend_stats <- function(d, grp_var) {
+.trend_stats <- function(d, grp_var, bl_var = TREND_MARKS[["BL"]]) {
   mk <- names(TREND_MARKS)
-  v  <- lapply(TREND_MARKS, function(cl) d[[cl]])
+  cols <- TREND_MARKS
+  cols[["BL"]] <- bl_var
+  v  <- lapply(cols, function(cl) d[[cl]])
   names(v) <- mk
   dd <- if ("death_days_any" %in% names(d)) d$death_days_any else
           rep(NA_real_, nrow(d))
@@ -2669,8 +2727,9 @@ PAL2 <- stats::setNames(PAL_RAMP[c(1, 4)],
 
 # by_stage = TRUE colours by creatinine stage and dashes the reclassified-worse
 # line, so the eight groups read as four pairs.
-trend_plot <- function(grp_var, ttl, by_stage = FALSE) {
-  r  <- .trend_stats(.ckd_groups(dat), grp_var)
+trend_plot <- function(grp_var, ttl, by_stage = FALSE,
+                       bl_var = TREND_MARKS[["BL"]]) {
+  r  <- .trend_stats(.ckd_groups(dat), grp_var, bl_var)
   st <- r$stats
   if (!nrow(st)) stop("no group reaches the minimum cell size in this cohort")
   st <- st %>% mutate(
@@ -2728,8 +2787,8 @@ trend_counts <- function(p) {
 }
 
 .g_all  <- .ckd_groups(dat)
-.g_surv <- .ckd_groups(dat %>% filter(!is.na(days_last_follow_up),
-                                      days_last_follow_up > 365))
+.g_surv <- .ckd_groups(dat %>% filter(!is.na(days_fu_alive),
+                                      days_fu_alive > 365))
 .cnt <- function(a, b, v) {
   ta <- table(a[[v]]); tb <- table(b[[v]])
   tibble::tibble(Group = names(ta), `All patients` = as.integer(ta),
@@ -2765,7 +2824,7 @@ trend_counts(p)
 #| fig-height: 6
 dat_full_cohort <- dat
 dat <- dat_full_cohort %>%
-  filter(!is.na(days_last_follow_up), days_last_follow_up > 365) %>%
+  filter(!is.na(days_fu_alive), days_fu_alive > 365) %>%
   mutate(across(where(is.factor) & !starts_with("cmp_status_"), droplevels))
 p <- trend_plot("ckd_shift8", paste0(
   "Creatinine eGFR by baseline CKD stage and Cr-Cys reclassification\n",
@@ -2794,7 +2853,7 @@ p
 #| fig-height: 5.5
 dat_full_cohort <- dat
 dat <- dat_full_cohort %>%
-  filter(!is.na(days_last_follow_up), days_last_follow_up > 365) %>%
+  filter(!is.na(days_fu_alive), days_fu_alive > 365) %>%
   mutate(across(where(is.factor) & !starts_with("cmp_status_"), droplevels))
 p <- trend_plot("ckd_shift2", paste0(
   "Creatinine eGFR by Cr-Cys reclassification\n",
@@ -2811,13 +2870,19 @@ creatinine stage the reclassified-worse group sits lower, because cystatin C
 pushes a patient out of a stage band most easily when they already sit near its
 floor. A difference in where two lines end is therefore partly a difference in
 where they began. This section repeats those four plots on a matched cohort, so
-each pair of lines starts from the same baseline creatinine eGFR.
+each pair of lines starts from the same baseline creatinine eGFR. Baseline
+is the median over the 90 days before the baseline date, not a single draw:
+matching on one reading matches partly on that reading's noise.
 
 ```{r}
 #| label: ritu-match-setup
 MATCH_CAL <- 2   # caliper on baseline creatinine eGFR, mL/min/1.73m2
 
-# Greedy 1:1 nearest-neighbour matching on baseline creatinine eGFR. Each
+# Baseline here is the median creatinine eGFR over the 90 days up to the
+# baseline date (ritu_data.qmd Section 5.16b), not the single closest draw.
+MATCH_BL  <- "eGFR_CRE_baseline_med90"
+
+# Greedy 1:1 nearest-neighbour matching on the pre-baseline median. Each
 # reclassified-worse patient takes the same-or-better patient closest to it,
 # among those inside MATCH_CAL and in the same baseline creatinine CKD stage.
 # Controls are used once. Treated patients with the fewest eligible controls go
@@ -2825,7 +2890,7 @@ MATCH_CAL <- 2   # caliper on baseline creatinine eGFR, mL/min/1.73m2
 .match_bl <- function(d) {
   g  <- .ckd_groups(d)
   ci <- match(as.character(g$ckd_stage_cre), CKD_LV)
-  bl <- g$eGFR_CRE_baseline
+  bl <- g[[MATCH_BL]]
   w  <- !is.na(g$ckd_shift2) &
         g$ckd_shift2 == "Reclassified worse by Cr-Cys"
   ok <- !is.na(ci) & ci <= 4 & !is.na(bl) & !is.na(g$ckd_shift2)
@@ -2847,15 +2912,16 @@ MATCH_CAL <- 2   # caliper on baseline creatinine eGFR, mL/min/1.73m2
   out
 }
 
-# Baseline creatinine eGFR in the two groups before and after matching, with the
+# The matched baseline in the two groups before and after matching, with the
 # standardised mean difference.
 .match_balance <- function(d) {
   sm <- function(x, y) (mean(x) - mean(y)) / sqrt((var(x) + var(y)) / 2)
   row <- function(lbl, f) {
     if (!nrow(f)) return(NULL)
     w <- f$ckd_shift2 == "Reclassified worse by Cr-Cys"
-    a <- f$eGFR_CRE_baseline[w & !is.na(f$eGFR_CRE_baseline)]
-    b <- f$eGFR_CRE_baseline[!w & !is.na(f$eGFR_CRE_baseline)]
+    bl <- f[[MATCH_BL]]
+    a <- bl[w & !is.na(bl)]
+    b <- bl[!w & !is.na(bl)]
     if (length(a) < 2 || length(b) < 2) return(NULL)
     tibble::tibble(Set = lbl,
       `Worse n` = length(a), `Worse mean` = round(mean(a), 1),
@@ -2863,7 +2929,7 @@ MATCH_CAL <- 2   # caliper on baseline creatinine eGFR, mL/min/1.73m2
       Difference = round(mean(a) - mean(b), 1), SMD = round(sm(a, b), 3))
   }
   g <- .ckd_groups(d) %>%
-    filter(!is.na(ckd_shift2), !is.na(eGFR_CRE_baseline),
+    filter(!is.na(ckd_shift2), !is.na(.data[[MATCH_BL]]),
            !is.na(match(as.character(ckd_stage_cre), CKD_LV[1:4])))
   dplyr::bind_rows(row("Before matching", g),
                    row("After matching",  .match_bl(d)))
@@ -2874,19 +2940,23 @@ MATCH_CAL <- 2   # caliper on baseline creatinine eGFR, mL/min/1.73m2
 ## 14.1 Matching method
 
 1. **Eligible patients** — baseline creatinine CKD stage G1 to G3b, a known
-   CKD-EPI creatinine–cystatin C stage, and a non-missing baseline creatinine
-   eGFR. G4 and G5 are not matched; there are too few.
+   CKD-EPI creatinine–cystatin C stage, and a non-missing pre-baseline median
+   creatinine eGFR. G4 and G5 are not matched; there are too few.
 2. **Groups** — *reclassified worse by Cr-Cys* is the treated group, *same or
-   better by Cr-Cys* the control pool, exactly as in Section PREV14.
-3. **Matching variable** — baseline creatinine eGFR (`eGFR_CRE_baseline`), the
-   quantity the two groups differ on at day 0.
+   better by Cr-Cys* the control pool, exactly as in Section 13.
+3. **Matching variable** — `eGFR_CRE_baseline_med90`, the **median** creatinine
+   eGFR over every value in the 90 days up to and including the baseline date
+   (`ritu_data.qmd` Section 5.16b). This is the quantity the two groups differ
+   on at day 0, and it is the same median rule the post-baseline windows use.
+   The single closest draw (`eGFR_CRE_baseline`) is **not** used here: matching
+   on it balances that one reading and leaves the underlying level unbalanced.
 4. **Caliper** — a control must be within **2 mL/min/1.73m²** of the treated
-   patient's baseline creatinine eGFR.
+   patient's pre-baseline median.
 5. **Exact stratum** — the control must also be in the **same baseline
-   creatinine CKD stage**, so no pair straddles a stage boundary.
+   creatinine CKD stage** (`ckd_stage_cre`, from the single baseline draw —
+   the stage the two groups are defined by), so no pair straddles a boundary.
 6. **Ratio** — 1:1, **without replacement**; each control is used at most once.
-7. **Choice inside the caliper** — nearest neighbour on baseline creatinine
-   eGFR.
+7. **Choice inside the caliper** — nearest neighbour on that median.
 8. **Order** — treated patients with the fewest eligible controls are matched
    first, which maximises the number of pairs formed.
 9. **Unmatched patients are dropped**, treated and control alike.
@@ -2894,7 +2964,7 @@ MATCH_CAL <- 2   # caliper on baseline creatinine eGFR, mL/min/1.73m2
     before and after. |SMD| < 0.1 is the usual threshold for adequate balance.
 
 The five windows, the carry-forward rule and the small-cell suppression at 11
-are unchanged from Section PREV14.
+are unchanged from Section 13.
 
 > **What this fixes, and what it does not.** Matching removes the baseline gap
 > and leaves the exposure intact — baseline cystatin C stays far apart after
@@ -2911,8 +2981,9 @@ are unchanged from Section PREV14.
 ```{r}
 #| label: ritu-match-balance
 knitr::kable(.tbl_docx(.match_balance(dat)), caption = paste0(
-  "Baseline creatinine eGFR by group, before and after 1:1 matching within ",
-  MATCH_CAL, " mL/min and the same baseline creatinine CKD stage. ",
+  "Median creatinine eGFR over the 90 days before baseline, by group, before ",
+  "and after 1:1 matching within ", MATCH_CAL, " mL/min and the same baseline ",
+  "creatinine CKD stage. ",
   "SMD = standardised mean difference."))
 ```
 
@@ -2926,7 +2997,7 @@ dat_full_cohort <- dat
 dat <- .match_bl(dat_full_cohort)
 p <- trend_plot("ckd_shift8", paste0(
   "Matched: creatinine eGFR by baseline CKD stage and Cr-Cys reclassification\n",
-  "Local/Early, all patients"), by_stage = TRUE)
+  "Local/Early, all patients"), by_stage = TRUE, bl_var = MATCH_BL)
 dat <- dat_full_cohort
 p
 trend_counts(p)
@@ -2940,10 +3011,11 @@ trend_counts(p)
 #| fig-height: 6
 dat_full_cohort <- dat
 dat <- .match_bl(dat_full_cohort %>%
-  filter(!is.na(days_last_follow_up), days_last_follow_up > 365))
+  filter(!is.na(days_fu_alive), days_fu_alive > 365))
 p <- trend_plot("ckd_shift8", paste0(
   "Matched: creatinine eGFR by baseline CKD stage and Cr-Cys reclassification\n",
-  "Local/Early, survivors (follow-up > 365 days)"), by_stage = TRUE)
+  "Local/Early, survivors (follow-up > 365 days)"),
+  by_stage = TRUE, bl_var = MATCH_BL)
 dat <- dat_full_cohort
 p
 trend_counts(p)
@@ -2958,7 +3030,8 @@ trend_counts(p)
 dat_full_cohort <- dat
 dat <- .match_bl(dat_full_cohort)
 p <- trend_plot("ckd_shift2", paste0(
-  "Matched: creatinine eGFR by Cr-Cys reclassification\nLocal/Early, all patients"))
+  "Matched: creatinine eGFR by Cr-Cys reclassification\nLocal/Early, all patients"),
+  bl_var = MATCH_BL)
 dat <- dat_full_cohort
 p
 ```
@@ -2971,28 +3044,31 @@ p
 #| fig-height: 5.5
 dat_full_cohort <- dat
 dat <- .match_bl(dat_full_cohort %>%
-  filter(!is.na(days_last_follow_up), days_last_follow_up > 365))
+  filter(!is.na(days_fu_alive), days_fu_alive > 365))
 p <- trend_plot("ckd_shift2", paste0(
   "Matched: creatinine eGFR by Cr-Cys reclassification\n",
-  "Local/Early, survivors (follow-up > 365 days)"))
+  "Local/Early, survivors (follow-up > 365 days)"),
+  bl_var = MATCH_BL)
 dat <- dat_full_cohort
 p
 ```
 
-## 14.7 Slope over days 0-360 against days 90-360 (Local/Early, matched)
+## 14.7 Slope over days 0-365 against days 90-365 (Local/Early, matched)
 
-The matched gap in 14.5 opens almost entirely between baseline and day 90 and
-is then flat. Progressive decline would widen the gap steadily; a step that
-appears at once and plateaus is what differential regression to the mean looks
-like, since the matched controls were picked for an unusually low reading and
-part of that is transient.
+Whether the matched gap in 14.5 opens as a step in the first window or widens
+steadily changes how to read it. Progressive decline widens it steadily; a gap
+that appears at once and then plateaus is what differential regression to the
+mean looks like. Matching on the 90-day median removes the single-measurement
+part of that — a control picked for one unusually low reading rebounds on its
+own, a control picked for a low window median has less to rebound from — so
+what is left sits in the underlying level.
 
 This fits the same random-intercept, random-slope model twice on the matched
-cohort — over days 0–360, then over days 90–360 with the first step excluded.
+cohort — over days 0–365, then over days 90–365 with the first step excluded.
 Slopes are mL/min/1.73m² per year; the difference is reclassified-worse minus
 same-or-better, so a negative value means the worse group falls faster. If the
 day-0 to 90 step is driving the result, the difference shrinks towards zero in
-the days 90–360 rows.
+the days 90–365 rows.
 
 ```{r}
 #| label: ritu-match-post90
@@ -3001,15 +3077,15 @@ the days 90–360 rows.
 # day 90, so the fit sees only the post-step part of the trajectory.
 .match_slope <- function(d, from_day) {
   pat <- .match_bl(d) %>%
-    dplyr::select(EMPI, ckd_shift2, eGFR_CRE_baseline) %>%
-    filter(!is.na(ckd_shift2), !is.na(eGFR_CRE_baseline))
+    dplyr::transmute(EMPI, ckd_shift2, bl_egfr = .data[[MATCH_BL]]) %>%
+    filter(!is.na(ckd_shift2), !is.na(bl_egfr))
   post <- pat %>%
     dplyr::inner_join(lmm_traj_all %>% dplyr::select(EMPI, cre_day, eGFR_CRE),
                       by = "EMPI") %>%
-    filter(cre_day >= from_day, cre_day <= 360)
+    filter(cre_day >= from_day, cre_day <= 365)
   lf <- if (from_day == 0)
           dplyr::bind_rows(
-            pat %>% mutate(cre_day = 0, eGFR_CRE = eGFR_CRE_baseline), post)
+            pat %>% mutate(cre_day = 0, eGFR_CRE = bl_egfr), post)
         else post
   lf <- lf %>% mutate(time_yr = cre_day / 365) %>% droplevels()
   lmerTest::lmer(eGFR_CRE ~ time_yr * ckd_shift2 + (1 + time_yr | EMPI),
@@ -3026,7 +3102,7 @@ the days 90–360 rows.
   est <- cf[it, "Estimate"]; se <- cf[it, "Std. Error"]
   tibble::tibble(
     Cohort = lbl,
-    Days = if (from_day == 0) "0-360" else "90-360",
+    Days = if (from_day == 0) "0-365" else "90-365",
     Patients = as.integer(lme4::ngrps(fit)[["EMPI"]]),
     Values = as.integer(stats::nobs(fit)),
     `Same or better` = sprintf("%.1f", b[["time_yr"]]),
@@ -3037,7 +3113,7 @@ the days 90–360 rows.
 }
 
 .post90_table <- function() {
-  surv <- dat %>% filter(!is.na(days_last_follow_up), days_last_follow_up > 365)
+  surv <- dat %>% filter(!is.na(days_fu_alive), days_fu_alive > 365)
   dplyr::bind_rows(
     .slope_row(dat,  0,  "All patients"),
     .slope_row(dat,  90, "All patients"),
@@ -3047,7 +3123,261 @@ the days 90–360 rows.
 .post90_table <- .wrap_tbl(.post90_table)
 
 knitr::kable(.tbl_docx(.post90_table()), caption = paste0(
-  "Annual creatinine eGFR slope in the matched cohort, over days 0-360 and ",
-  "over days 90-360. Difference is reclassified-worse minus same-or-better; ",
+  "Annual creatinine eGFR slope in the matched cohort, over days 0-365 and ",
+  "over days 90-365. Difference is reclassified-worse minus same-or-better; ",
   "negative means the worse group falls faster."))
+```
+
+
+# 15 CKD Composite within 1 Year — the CKD Models Rerun on a 1-Year Window (Local/Early)
+
+> Every CKD model above uses `cmp_status_ckd_composite`, which counts a CKD
+> event **whenever it happens** and censors at the last creatinine. Follow-up is
+> not equal across the cohort, so a patient with four years of labs can
+> contribute an event that a patient with thirteen months cannot. This section
+> reruns those models against `cmp_status_ckd_365` — the same composite event,
+> **administratively censored at 365 days** (`ritu_data.qmd` Section 5.19). An
+> event or a competing death after day 365 becomes a censoring at 365, and every
+> patient contributes at most one year of risk time, the clock the AKI outcome
+> already runs on.
+>
+> Exposure, adjusters, competing event and cohort definitions are unchanged, so
+> the contrast with Sections 4, 5, 6, 7 and 11 is
+> the effect of the follow-up window alone.
+
+## 15.1 Event counts — 1 year vs any time
+
+```{r}
+#| label: ritu-ckd365-counts
+.ckd_w <- function(d, which) tibble::tibble(
+  Censored = sum(d[[which]] == 0),
+  Event    = sum(d[[which]] == 1),
+  Death    = sum(d[[which]] == 2),
+  `Median follow-up (d)` = round(median(
+    d[[sub("cmp_status", "cmp_time", which)]], na.rm = TRUE)))
+.sv365 <- .surv_cohort()
+ckd365_counts <- dplyr::bind_rows(
+  dplyr::bind_cols(tibble::tibble(Cohort = "All patients", Window = "Any time"),
+                   .ckd_w(dat, "cmp_status_ckd_composite")),
+  dplyr::bind_cols(tibble::tibble(Cohort = "All patients", Window = "365 days"),
+                   .ckd_w(dat, "cmp_status_ckd_365")),
+  dplyr::bind_cols(tibble::tibble(Cohort = "Survivors", Window = "Any time"),
+                   .ckd_w(.sv365, "cmp_status_ckd_composite")),
+  dplyr::bind_cols(tibble::tibble(Cohort = "Survivors", Window = "365 days"),
+                   .ckd_w(.sv365, "cmp_status_ckd_365")))
+knitr::kable(ckd365_counts, caption = sprintf(paste0(
+  "CKD composite under the two follow-up windows. N = %d all patients, %d ",
+  "survivors. Status 0 = censored, 1 = CKD event, 2 = competing death."),
+  nrow(dat), nrow(.sv365)))
+```
+
+```{r}
+#| label: ritu-ckd365-epv
+#| results: asis
+.ev365 <- sum(dat$cmp_status_ckd_365 == 1)
+.nterm <- length(.adj_set("egfr_diff_pct_sens_per10", NULL, "cre_idx")) + 1
+if (.ev365 / .nterm < 10) cat(sprintf(paste0(
+  "\n::: {.callout-important}\n",
+  "## %d events for %d model terms\n\n",
+  "The one-year window leaves **%d CKD events** in this cohort against at ",
+  "least %d terms in the adjusted model (the quartile models spend two more) ",
+  "— %.1f events per term, where 10 is the usual minimum. The multivariable ",
+  "column below is reported for completeness and is not interpretable at this ",
+  "event count; read the univariable column and the counts above instead.",
+  "\n:::\n"),
+  .ev365, .nterm, .ev365, .nterm, .ev365 / .nterm))
+```
+
+```{r}
+#| label: ritu-ckd365-guard
+# A Fine-Gray fit converges on a handful of events and returns numbers either
+# way -- an exposure level with no events yields HR 0.00 with p = 0.000, or a
+# four-figure HR with a CI spanning six orders of magnitude. .wrap_tbl only
+# catches errors, so check the event counts before printing an adjusted table.
+CKD365_MIN_EV <- 10
+
+fg365 <- function(pred, docx, egfr_adj = "cre_idx") {
+  ev <- dat$cmp_status_ckd_365 == 1
+  lv <- if (is.factor(dat[[pred]])) table(droplevels(dat[[pred]])[ev]) else NULL
+  gap <- !is.null(lv) && any(lv == 0)
+  if (sum(ev) >= CKD365_MIN_EV && !gap)
+    return(fg_model("cmp_time_ckd_365", "cmp_status_ckd_365", pred,
+                    egfr_adj = egfr_adj, docx_name = docx))
+  uv <- if (gap) NULL else tryCatch({
+    cc <- dat %>% tidyr::drop_na(dplyr::all_of(
+      c("cmp_time_ckd_365", "cmp_status_ckd_365", pred)))
+    broom::tidy(tidycmprsk::crr(stats::as.formula(paste0(
+      "Surv(cmp_time_ckd_365, cmp_status_ckd_365) ~ ", pred)),
+      failcode = 1, data = cc), exponentiate = TRUE, conf.int = TRUE)
+  }, error = function(e) NULL)
+  knitr::asis_output(paste0(
+    "\n::: {.callout-warning}\n## Adjusted model not shown\n\n",
+    sprintf("**%d CKD events** in the one-year window", sum(ev)),
+    if (!is.null(lv)) sprintf(" (%s across the %d exposure levels)",
+                              paste(as.integer(lv), collapse = " / "),
+                              length(lv)) else "",
+    ". A Fine-Gray fit with the full adjuster set still returns numbers at ",
+    "this count, but they are not estimates, so the adjusted table is ",
+    "omitted.\n\n",
+    if (gap)
+      paste0("An exposure level carries no events at all, so no model is ",
+             "shown for this cut.\n")
+    else if (is.null(uv) || !nrow(uv))
+      "The unadjusted fit is not estimable either.\n"
+    else paste0("Unadjusted subdistribution hazard ratio:\n\n",
+      paste0(sprintf("- `%s`: HR %.2f (%.2f, %.2f), p = %s\n",
+                     uv$term, uv$estimate, uv$conf.low, uv$conf.high,
+                     format.pval(uv$p.value, digits = 2)), collapse = "")),
+    ":::\n"))
+}
+
+# The standardised curve comes out of the same fit, so it is gated the same way.
+.cif365_fig <- function(ttl, sub) {
+  ev <- dat$cmp_status_ckd_365 == 1
+  lv <- table(droplevels(dat$egfr_diff_pct_sens_q4)[ev])
+  if (sum(ev) >= CKD365_MIN_EV && !any(lv == 0))
+    return(.cif_fig("cmp_time_ckd_365", "cmp_status_ckd_365", ttl, sub))
+  knitr::asis_output(sprintf(paste0(
+    "\n::: {.callout-warning}\n## Curve not shown\n\n",
+    "These curves are standardised from the same Fine-Gray fit as the ",
+    "quartile model above, which carries %d events across the four quartiles ",
+    "(%s). The curve is omitted for the same reason the table is.\n:::\n"),
+    sum(ev), paste(as.integer(lv), collapse = " / ")))
+}
+```
+
+
+## 15.2 Per 10 Percentage-Point Decline — creatinine eGFR adjuster, unindexed (Local/Early, all patients)
+
+[📄 Download Word table](../tables/whole/sec15_ckd365_per10_unidx.docx)
+
+```{r}
+#| label: ritu-ckd365-per10-unidx
+fg365("egfr_diff_pct_sens_per10", "sec15_ckd365_per10_unidx", egfr_adj = "cre")
+```
+
+## 15.3 Per 10 Percentage-Point Decline — creatinine eGFR adjuster, indexed (Local/Early, all patients)
+
+[📄 Download Word table](../tables/whole/sec15_ckd365_per10_idx.docx)
+
+```{r}
+#| label: ritu-ckd365-per10-idx
+fg365("egfr_diff_pct_sens_per10", "sec15_ckd365_per10_idx")
+```
+
+## 15.4 Per 10 Percentage-Point Decline (Local/Early, survivors)
+
+[📄 Download Word table](../tables/whole/sec15_ckd365_per10_surv.docx)
+
+```{r}
+#| label: ritu-ckd365-per10-surv
+dat_full_cohort <- dat
+dat <- .surv_cohort(dat_full_cohort)
+.o <- fg365("egfr_diff_pct_sens_per10", "sec15_ckd365_per10_surv")
+dat <- dat_full_cohort
+.o
+```
+
+## 15.5 Exposure split at − 10 % (Local/Early, all patients)
+
+[📄 Download Word table](../tables/whole/sec15_ckd365_c10.docx)
+
+```{r}
+#| label: ritu-ckd365-c10
+fg365("egfr_diff_pct_sens_cat", "sec15_ckd365_c10")
+```
+
+## 15.6 Exposure split at − 20 % (Local/Early, all patients)
+
+[📄 Download Word table](../tables/whole/sec15_ckd365_c20.docx)
+
+```{r}
+#| label: ritu-ckd365-c20
+fg365("egfr_diff_pct_sens_cat20", "sec15_ckd365_c20")
+```
+
+## 15.7 Exposure split at − 30 % (Local/Early, all patients)
+
+[📄 Download Word table](../tables/whole/sec15_ckd365_c30.docx)
+
+```{r}
+#| label: ritu-ckd365-c30
+fg365("egfr_diff_pct_sens_cat30", "sec15_ckd365_c30")
+```
+
+## 15.8 Exposure split at − 10 % (Local/Early, survivors)
+
+[📄 Download Word table](../tables/whole/sec15_ckd365_c10_surv.docx)
+
+```{r}
+#| label: ritu-ckd365-c10-surv
+dat_full_cohort <- dat
+dat <- .surv_cohort(dat_full_cohort)
+.o <- fg365("egfr_diff_pct_sens_cat", "sec15_ckd365_c10_surv")
+dat <- dat_full_cohort
+.o
+```
+
+## 15.9 Exposure split at − 20 % (Local/Early, survivors)
+
+[📄 Download Word table](../tables/whole/sec15_ckd365_c20_surv.docx)
+
+```{r}
+#| label: ritu-ckd365-c20-surv
+dat_full_cohort <- dat
+dat <- .surv_cohort(dat_full_cohort)
+.o <- fg365("egfr_diff_pct_sens_cat20", "sec15_ckd365_c20_surv")
+dat <- dat_full_cohort
+.o
+```
+
+## 15.10 Exposure split at − 30 % (Local/Early, survivors)
+
+[📄 Download Word table](../tables/whole/sec15_ckd365_c30_surv.docx)
+
+```{r}
+#| label: ritu-ckd365-c30-surv
+dat_full_cohort <- dat
+dat <- .surv_cohort(dat_full_cohort)
+.o <- fg365("egfr_diff_pct_sens_cat30", "sec15_ckd365_c30_surv")
+dat <- dat_full_cohort
+.o
+```
+
+## 15.11 Quartiles of eGFR Difference (Local/Early, all patients)
+
+[📄 Download Word table](../tables/whole/sec15_ckd365_q4.docx)
+
+```{r}
+#| label: ritu-ckd365-q4
+fg365("egfr_diff_pct_sens_q4", "sec15_ckd365_q4")
+```
+
+## 15.12 Quartiles of eGFR Difference (Local/Early, survivors)
+
+[📄 Download Word table](../tables/whole/sec15_ckd365_q4_surv.docx)
+
+```{r}
+#| label: ritu-ckd365-q4-surv
+dat_full_cohort <- dat
+dat <- .surv_cohort(dat_full_cohort)
+.o <- fg365("egfr_diff_pct_sens_q4", "sec15_ckd365_q4_surv")
+dat <- dat_full_cohort
+.o
+```
+
+## 15.13 Adjusted Cumulative Incidence — CKD Composite within 1 Year (Local/Early, all patients)
+
+The Section 11.7 standardisation on the one-year outcome. Because every
+patient is censored at 365 days, this panel and the AKI panel in Section
+11.6 share an x-axis and the same denominators, so the two absolute risks
+can be read against each other.
+
+```{r}
+#| label: ritu-ckd365-cif
+#| fig-width: 9
+#| fig-height: 7.5
+.cif365_fig(
+  "Adjusted cumulative incidence of the CKD composite within 1 year",
+  "Local/Early, all patients")
 ```

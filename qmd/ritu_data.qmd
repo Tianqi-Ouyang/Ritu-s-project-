@@ -132,6 +132,7 @@ Hospitalization reasons 1–11 per REDCap codebook:
 | In Code | Description |
 |---|---|
 | `days_last_follow_up` | Days from baseline to last follow-up date |
+| `days_fu_alive` | `days_last_follow_up` capped at `death_days_any`, so follow-up never runs past the RPDR death date; the survivor cohorts use this |
 | `death_90` | Binary: 1 if died within 90 days (REDCap `pt_status` = 3 "Dead") |
 | `time_to_death_90` | Days to death, capped at 90 (90 if alive/censored) |
 | `time_to_death_90_status` | 0=censored (alive at last follow-up), 2=dead within 90 days |
@@ -225,17 +226,19 @@ the full length of RPDR creatinine follow-up.
 | `ckd_composite` | `eskd_composite == 1 \| ckd_incidence == 1 \| ckd_progression == 1` |
 | `time_to_ckd_incidence` / `_progression` / `_eskd_composite` / `_ckd_composite` | Days from `baseline_sample_date` to each event |
 | `aki_before_ckd` | 1 if `aki_days <= time_to_ckd_composite` |
-| `eGFR_CRE_d90` / `_d180` / `_d270` / `_d360` | Median CKD-EPI creatinine eGFR over every value in days 1-90 / 91-180 / 181-270 / 271-360 (Section 5.16b) |
-| `cre_day_d90` / `_d180` / `_d270` / `_d360` | Median day of the values that window median is built from |
-| `n_cre_d90` / `_d180` / `_d270` / `_d360` | How many creatinine values went into that window median |
-| `delta_egfr_d90` / `_d180` / `_d270` / `_d360` | `window median - eGFR_CRE_baseline`, mL/min/1.73m². **Negative = decline** |
-| `delta_egfr_pct_d90` / `_d180` / `_d270` / `_d360` | The same change as a percentage of baseline. **Negative = decline** |
-| `dgfr_avail_d90` / `_d180` / `_d270` / `_d360` | 1 if the patient had at least one creatinine inside that window — the denominator behind each delta |
+| `eGFR_CRE_d90` / `_d180` / `_d270` / `_d365` | Median CKD-EPI creatinine eGFR over every value in days 1-90 / 91-180 / 181-270 / 271-365 (Section 5.16b) |
+| `eGFR_CRE_baseline_med90` | Median CKD-EPI creatinine eGFR over every value in days -90 to 0, the pre-baseline mirror of those windows (Section 5.16b) |
+| `n_cre_pre90` | Creatinine values behind `eGFR_CRE_baseline_med90` |
+| `cre_day_d90` / `_d180` / `_d270` / `_d365` | Median day of the values that window median is built from |
+| `n_cre_d90` / `_d180` / `_d270` / `_d365` | How many creatinine values went into that window median |
+| `delta_egfr_d90` / `_d180` / `_d270` / `_d365` | `window median - eGFR_CRE_baseline`, mL/min/1.73m². **Negative = decline** |
+| `delta_egfr_pct_d90` / `_d180` / `_d270` / `_d365` | The same change as a percentage of baseline. **Negative = decline** |
+| `dgfr_avail_d90` / `_d180` / `_d270` / `_d365` | 1 if the patient had at least one creatinine inside that window — the denominator behind each delta |
 | `n_cre_post` | Number of post-baseline creatinine measurements, 0 if none |
-| `n_cre_0_360` | Number of post-baseline creatinine measurements falling in days 1-360 |
+| `n_cre_0_365` | Number of post-baseline creatinine measurements falling in days 1-365 |
 
 Section 5.16b also writes **`ritu_cre_traj.rds`**, a long-format companion to the
-two masters: one row per post-baseline creatinine eGFR inside days 1-360, keyed
+two masters: one row per post-baseline creatinine eGFR inside days 1-365, keyed
 by `EMPI`, with `cre_day`, `eGFR_CRE` and `eGFR_CRE_baseline`. The masters stay
 one row per patient; the analysis pages read this file to fit linear mixed-model
 eGFR slopes, adding a day-0 row per patient from `eGFR_CRE_baseline`.
@@ -243,6 +246,7 @@ eGFR slopes, adding a day-0 row per patient from `eGFR_CRE_baseline`.
 | `rpdr_deceased` | RPDR `Vital_status` is not "Not reported as deceased". Exceeds `death_lt` because some deaths are recorded without a date |
 | `cmp_time_aki_365` / `cmp_status_aki_365` | Competing-risk pair for AKI, administratively censored at 365 days |
 | `cmp_time_ckd_composite` / `cmp_status_ckd_composite` | Competing-risk pair for the CKD composite, any time post-baseline |
+| `cmp_time_ckd_365` / `cmp_status_ckd_365` | The same pair administratively censored at 365 days (Section 5.19) |
 | `death_days_any` / `death_any` | Death at any time: the union of the two sources — RPDR `Date_Of_Death` when present, otherwise the REDCap last-follow-up date when `pt_status` is "Dead". The competing event for both long-horizon models; `death_90` is capped at 90 days and cannot serve that role |
 
 Both competing-risk pairs use the project's usual coding — 0 = censored,
@@ -2136,6 +2140,10 @@ Days are counted from `baseline_sample_date` (first platinum dose), the index
 date used by every other time variable here. The baseline eGFR is
 `eGFR_CRE_baseline`, the same baseline the CKD outcomes are referenced to.
 
+A fifth window runs the other way: `eGFR_CRE_baseline_med90` is the median over
+days -90 to 0, a baseline built from a window rather than from the single
+closest draw. The matched-trend sections of the analysis pages match on it.
+
 **Sign convention: negative means decline.** `delta_egfr_d90` is
 `median eGFR over days 1-90 - eGFR at baseline`, so a fall in kidney function is
 a negative number. This is the opposite sign to `pct_drop` in Section 5.16, which is
@@ -2146,7 +2154,7 @@ positive for a drop.
 # Fixed, non-overlapping windows. Each mark is the MEDIAN of every creatinine
 # eGFR inside its window, not the single value nearest a nominal day.
 DGFR_WINDOWS <- list("90"  = c(1, 90),    "180" = c(91, 180),
-                     "270" = c(181, 270), "360" = c(271, 360))
+                     "270" = c(181, 270), "365" = c(271, 365))
 DGFR_MARKS   <- names(DGFR_WINDOWS)
 
 # Day offsets for the trajectory, measured from baseline_sample_date rather than
@@ -2155,6 +2163,48 @@ dgfr_traj <- egfr_traj %>%
   left_join(final_master %>% select(EMPI, baseline_sample_date), by = "EMPI") %>%
   mutate(cre_day = as.numeric(eGFR_CRE_date - baseline_sample_date)) %>%
   filter(!is.na(cre_day), cre_day > 0)
+
+# Pre-baseline window, the mirror image of the four post-baseline ones: every
+# creatinine eGFR in the PRE_WINDOW days up to and including
+# baseline_sample_date, summarised by median. egfr_traj keeps only post-baseline
+# draws, so this reads master_lab again. Same CKD-EPI function and same baseline
+# age/sex as the trajectory, so the two are on one scale.
+PRE_WINDOW <- 90
+
+pre_cre_window <- master_lab %>%
+  filter(Group_Id == "CRE", grepl("^\\d+\\.\\d+$", Result)) %>%
+  mutate(Result = as.numeric(Result)) %>%
+  select(EMPI, Seq_Date_Time, Result) %>%
+  inner_join(final_master %>% select(EMPI, male, age, baseline_sample_date),
+             by = "EMPI") %>%
+  mutate(cre_day  = as.numeric(Seq_Date_Time - baseline_sample_date),
+         eGFR_CRE = gfr_calc(Result, male, age)) %>%
+  filter(!is.na(cre_day), cre_day >= -PRE_WINDOW, cre_day <= 0) %>%
+  group_by(EMPI) %>%
+  summarise(g_med = median(eGFR_CRE), n_val = dplyr::n(), .groups = "drop") %>%
+  transmute(EMPI,
+            eGFR_CRE_baseline_med90 = round(g_med, 1),
+            n_cre_pre90             = as.integer(n_val))
+
+final_master <- final_master %>%
+  left_join(pre_cre_window, by = "EMPI") %>%
+  mutate(n_cre_pre90 = ifelse(is.na(n_cre_pre90), 0L, n_cre_pre90))
+
+.pre_k <- final_master$n_cre_pre90[final_master$n_cre_pre90 > 0]
+.pre_d <- final_master$eGFR_CRE_baseline_med90 - final_master$eGFR_CRE_baseline
+cat(sprintf(paste0(
+  "Pre-baseline window (days -%d to 0): %d / %d patients (%.1f%%) have a ",
+  "median, from %.0f creatinines each [IQR %.0f, %.0f]\n"),
+  PRE_WINDOW, sum(!is.na(final_master$eGFR_CRE_baseline_med90)),
+  nrow(final_master),
+  100 * mean(!is.na(final_master$eGFR_CRE_baseline_med90)),
+  median(.pre_k), quantile(.pre_k, .25), quantile(.pre_k, .75)))
+cat(sprintf(paste0(
+  "Median window value minus single baseline draw: median %.1f, ",
+  "IQR %.1f to %.1f, mean absolute %.1f mL/min/1.73m2 (n = %d with both)\n"),
+  median(.pre_d, na.rm = TRUE), quantile(.pre_d, .25, na.rm = TRUE),
+  quantile(.pre_d, .75, na.rm = TRUE), mean(abs(.pre_d), na.rm = TRUE),
+  sum(!is.na(.pre_d))))
 
 dgfr_in_window <- function(traj, mark, lo, hi) {
   traj %>%
@@ -2191,13 +2241,13 @@ for (mk in DGFR_MARKS) {
 }
 
 # Counts of post-baseline creatinine measurements per patient: over the whole
-# record, and restricted to the day 1-360 span the four windows cover.
+# record, and restricted to the day 1-365 span the four windows cover.
 final_master <- final_master %>%
   left_join(dgfr_traj %>% count(EMPI, name = "n_cre_post"), by = "EMPI") %>%
-  left_join(dgfr_traj %>% filter(cre_day <= 360) %>%
-              count(EMPI, name = "n_cre_0_360"), by = "EMPI") %>%
+  left_join(dgfr_traj %>% filter(cre_day <= 365) %>%
+              count(EMPI, name = "n_cre_0_365"), by = "EMPI") %>%
   mutate(n_cre_post  = ifelse(is.na(n_cre_post), 0L, n_cre_post),
-         n_cre_0_360 = ifelse(is.na(n_cre_0_360), 0L, n_cre_0_360))
+         n_cre_0_365 = ifelse(is.na(n_cre_0_365), 0L, n_cre_0_365))
 
 cat("Creatinine available inside each window:\n")
 for (mk in DGFR_MARKS) {
@@ -2206,10 +2256,10 @@ for (mk in DGFR_MARKS) {
   cat(sprintf("  days %3d-%3d: %3d / %3d (%.1f%%)\n", .w[1], .w[2], n_ok,
               nrow(final_master), 100 * n_ok / nrow(final_master)))
 }
-cat(sprintf("Creatinines per patient in days 1-360: median %.0f [IQR %.0f, %.0f]\n",
-            median(final_master$n_cre_0_360),
-            quantile(final_master$n_cre_0_360, .25),
-            quantile(final_master$n_cre_0_360, .75)))
+cat(sprintf("Creatinines per patient in days 1-365: median %.0f [IQR %.0f, %.0f]\n",
+            median(final_master$n_cre_0_365),
+            quantile(final_master$n_cre_0_365, .25),
+            quantile(final_master$n_cre_0_365, .75)))
 
 # Long-format trajectory for the linear mixed-model slope analysis. The masters
 # are one row per patient, so the repeated creatinines have to travel in their
@@ -2219,7 +2269,7 @@ cat(sprintf("Creatinines per patient in days 1-360: median %.0f [IQR %.0f, %.0f]
 # which comes off a different creatinine draw and is not on this trajectory's
 # scale. Local file: *.rds is gitignored and is never published.
 ritu_cre_traj <- dgfr_traj %>%
-  filter(cre_day <= 360) %>%
+  filter(cre_day <= 365) %>%
   select(EMPI, cre_day, eGFR_CRE, eGFR_CRE_baseline) %>%
   arrange(EMPI, cre_day)
 
@@ -2410,6 +2460,38 @@ cat("death_days_any (union):", sum(final_master$death_any == 1),
     " = RPDR-dated", sum(final_master$death_lt == 1),
     "+ REDCap-only", sum(final_master$death_any == 1 & final_master$death_lt == 0), "\n")
 
+# Follow-up cannot run past death. For a handful of records the REDCap
+# last-follow-up date postdates the RPDR Date_Of_Death, which lets a patient who
+# died inside the first year count as a one-year survivor. Cap follow-up at the
+# death date, so the survivor cohorts on the analysis pages go by the RPDR date.
+final_master <- final_master %>%
+  mutate(days_fu_alive = pmin(days_last_follow_up, death_days_any, na.rm = TRUE))
+
+.fu_late <- with(final_master, !is.na(death_days_any) & !is.na(days_last_follow_up) &
+                               days_last_follow_up > death_days_any)
+.fu_gap  <- with(final_master, days_last_follow_up - death_days_any)[.fu_late]
+cat(sprintf(paste0(
+  "Follow-up capped at the death date for %d of %d records (by %.0f to %.0f ",
+  "days); %d of those had cleared the 365-day survivor line\n"),
+  sum(.fu_late), nrow(final_master),
+  if (length(.fu_gap)) min(.fu_gap) else 0,
+  if (length(.fu_gap)) max(.fu_gap) else 0,
+  sum(.fu_late & final_master$days_last_follow_up > 365 &
+      final_master$death_days_any <= 365)))
+
+# One record cannot be reconciled: the REDCap last-contact date puts it past a
+# year of follow-up while the RPDR Date_Of_Death puts the death inside the first
+# year. Capping follow-up keeps it out of the survivor cohorts, but the record
+# is internally inconsistent, so drop it outright.
+.drop_fu <- with(final_master,
+                 !is.na(days_last_follow_up) & !is.na(death_days_any) &
+                 days_last_follow_up > 365 & death_days_any <= 365)
+cat(sprintf(paste0(
+  "Dropped %d record(s) whose last-contact date clears 365 days while the ",
+  "death date falls inside the year: N %d -> %d\n"),
+  sum(.drop_fu), nrow(final_master), nrow(final_master) - sum(.drop_fu)))
+final_master <- final_master[!.drop_fu, ]
+
 # --- Competing-risk variables for the two long-horizon models ----------------
 # Death at any time (death_days_any, both sources) is the competing event in
 # both. Censoring is at the last creatinine, i.e. day 0 -> last follow-up.
@@ -2423,10 +2505,23 @@ final_master <- final_master %>%
   cmp_variable_lt(event_days  = time_to_ckd_composite,
                   death_days  = death_days_any,
                   censor_days = last_cre_days,
-                  name = "ckd_composite")
+                  name = "ckd_composite") %>%
+  # The same composite administratively censored at 1 year, so every patient
+  # contributes at most 365 days of risk time and the CKD outcome runs on the
+  # same clock as AKI. An event or a death after day 365 becomes a censoring
+  # at 365; nothing about the event definition itself changes.
+  cmp_variable_lt(event_days  = time_to_ckd_composite,
+                  death_days  = death_days_any,
+                  censor_days = last_cre_days,
+                  name = "ckd_365", horizon = 365)
 
 cat("\ncmp_status_aki_365:\n");       print(table(final_master$cmp_status_aki_365))
 cat("cmp_status_ckd_composite:\n"); print(table(final_master$cmp_status_ckd_composite))
+cat("cmp_status_ckd_365:\n");       print(table(final_master$cmp_status_ckd_365))
+cat(sprintf("CKD events lost to the 1-year window: %d of %d\n",
+            sum(final_master$cmp_status_ckd_composite == 1) -
+              sum(final_master$cmp_status_ckd_365 == 1),
+            sum(final_master$cmp_status_ckd_composite == 1)))
 
 ckd_summary <- tibble::tibble(
   Outcome = c("AKI (serial creatinine)", "CKD incidence", "CKD progression",
