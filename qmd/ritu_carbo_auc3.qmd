@@ -12,7 +12,7 @@ execute:
 >
 > **`steroids` is dropped from the adjuster sets on every page.** On this page it was already excluded because all 142 patients in the subgroup received steroids, making the variable constant and collinear with the intercept; together with an emptied `cancer_type_cat_7` "GI" level (cleared by `droplevels()` after the cohort filter) it made the design matrix rank-deficient and `cmprsk::crr` failed regardless of event count. `steroids` is retained as a descriptive row in Table 1.
 >
-> **Only the long-horizon kidney outcomes are modelled on this page.** AKI within 1 year and the CKD composite are carried through Fine-Gray competing-risk models in Section 5, with death at any time as the competing event. The 90-day adverse-event, hospitalization and 90-day-death models this page used to carry have been removed; those outcomes are still derived in [Data Management](ritu_data.qmd) and remain in the saved master, they are simply no longer modelled. **Read both models with their event counts in view** — 12 AKI and 7 CKD-composite events in 142 patients against ~20 covariate degrees of freedom, so both are over-parameterised. See `RITU_PROJECT.md`.
+> **Only the long-horizon kidney outcomes are modelled on this page.** AKI within 1 year and the CKD composite are carried through Fine-Gray competing-risk models in Section 5, with death at any time as the competing event. The 90-day adverse-event, hospitalization and 90-day-death models this page used to carry have been removed; those outcomes are still derived in [Data Management](ritu_data.qmd) and remain in the saved master, they are simply no longer modelled. **Read both models with their event counts in view** — 12 AKI and 7 CKD-composite events in 142 patients against ~16 covariate degrees of freedom, so both are over-parameterised. See `RITU_PROJECT.md`.
 
 # 1 Setup
 
@@ -982,7 +982,6 @@ Each table shows univariable (one variable at a time) and multivariable Fine-Gra
 .adj_set <- function(pre_labs, egfr_adj) {
   adj <- c("age","sex","score","ecog_score_cat2",
            "cancer_type_cat_7","high_dose",
-           "Paclitaxel","Pemetrexed","Gemcitabine","ici",
            "bmi","smoking","thyroid")
   if (egfr_adj == "cockcroft") adj <- c(adj, "cockcroft")
   if (egfr_adj == "ckd_epi")   adj <- c(adj, "ckd_epi_gfr_cre_cys_unindex")
@@ -1857,7 +1856,7 @@ PAL_Q4 <- stats::setNames(PAL_RAMP, c("Q1 (least discordant)", "Q2", "Q3",
   # limit would drop them instead of letting the expansion make room.
   xsc  <- function() scale_x_continuous(breaks = rb, limits = c(0, xtop),
                                         oob = scales::oob_keep,
-                                        expand = expansion(mult = c(0.01, 0.09)))
+                                        expand = expansion(mult = c(0.045, 0.09)))
   p1 <- ggplot(x, aes(time, cif, color = Quartile, fill = Quartile)) +
     (if (wide) NULL else
        geom_ribbon(aes(ymin = lo, ymax = hi), alpha = 0.13, color = NA)) +
@@ -2956,7 +2955,7 @@ strongest result on the page and means the opposite. The guard that replaces
 unfittable models elsewhere on this site only catches models that **throw**, and
 none of these throw.
 
-4 events cannot identify the sixteen-plus parameters the adjusted model carries. The likelihood is flat in most
+4 events cannot identify the parameters the adjusted model carries, which the table above counts. The likelihood is flat in most
 directions, so the optimiser stops wherever its tolerance happens to be met; and
 where an exposure level holds no events at all, its coefficient runs to minus
 infinity and drags the variance down with it, which is where the zeroes and the

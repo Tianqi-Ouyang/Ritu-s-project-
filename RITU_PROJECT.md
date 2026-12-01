@@ -564,7 +564,7 @@ the four cohorts:
 | Carboplatin (189) | 24 / 5 | 14 / 18 |
 | Carbo AUC ≥ 3 (142) | 12 / 2 | 10 / 10 |
 
-Against ~20 covariate degrees of freedom only the entire-cohort AKI model meets
+Against ~16 covariate degrees of freedom only the entire-cohort AKI model meets
 the 10-events-per-covariate convention. The §3 caveats below were written for
 the 90-day outcomes and are retained as a record of that analysis; they no
 longer describe anything on the pages.
@@ -776,7 +776,7 @@ is measuring. **Variant 2 is the better-specified of the pair**; variant 1 is
 worth reporting as a conservative bound, not as the primary result.
 
 Nothing in the AUC ≥ 3 cohort reaches significance under any of the three
-models. With 12 AKI and 10 CKD-composite events against ~20 covariate degrees of
+models. With 12 AKI and 10 CKD-composite events against ~16 covariate degrees of
 freedom that cohort cannot support these models, and its estimates should not be
 read as findings either way. (Under the earlier pairing, variant 1 there
 produced a nominally significant AKI estimate of 1.63 (1.01, 2.62); it does not
@@ -835,7 +835,7 @@ tables.
 AKI grade 3 and hospitalisation-for-immune-related-AE also have zero events, but
 neither is modelled on its own in any section, so nothing changes there.
 
-The multivariable models carry roughly 20 covariate degrees of freedom. The
+The multivariable models carry roughly 16 covariate degrees of freedom. The
 conventional target is 10 events per covariate, so:
 
 - **Grade 2 composite and anemia models** are adequately powered.

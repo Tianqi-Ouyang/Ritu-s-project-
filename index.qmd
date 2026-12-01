@@ -103,7 +103,7 @@ outcome models were removed — see `RITU_PROJECT.md` §2.12.
 
 Only two outcomes are modelled: **AKI within 1 year** and the **CKD composite**,
 both with Fine-Gray competing risks and death at any time as the competing event.
-The multivariable models carry roughly 20 covariate degrees of freedom against a
+The multivariable models carry roughly 16 covariate degrees of freedom against a
 conventional target of 10 events per covariate, so event counts decide what is
 readable:
 

@@ -10,7 +10,7 @@ execute:
 
 > **Ritu cohort — Local/Early stage only.** This page repeats the Jiaxuan whole-cohort analysis on the subset of patients with `tumor_stage == "Local/Early"` (stage I–II / local / neoadjuvant). All 620 advanced/metastatic patients are excluded, leaving **N = 322** (189 carboplatin, 133 cisplatin). `tumor_stage` is dropped from Table 1 and from every adjuster set because it is constant within this cohort. The exposure and the adjuster set are otherwise unchanged from the Jiaxuan project.
 >
-> **Only the long-horizon kidney outcomes are modelled on this page.** AKI within 1 year and the CKD composite are carried through Fine-Gray competing-risk models in Section 4, with death at any time as the competing event. The 90-day adverse-event, hospitalization and 90-day-death models this page used to carry have been removed; those outcomes are still derived in [Data Management](ritu_data.qmd) and remain in the saved master, they are simply no longer modelled. **Read both models with their event counts in view** — 51 AKI and 26 CKD-composite events in 322 patients against ~20 covariate degrees of freedom, so both are over-parameterised. See `RITU_PROJECT.md`.
+> **Only the long-horizon kidney outcomes are modelled on this page.** AKI within 1 year and the CKD composite are carried through Fine-Gray competing-risk models in Section 4, with death at any time as the competing event. The 90-day adverse-event, hospitalization and 90-day-death models this page used to carry have been removed; those outcomes are still derived in [Data Management](ritu_data.qmd) and remain in the saved master, they are simply no longer modelled. **Read both models with their event counts in view** — 51 AKI and 26 CKD-composite events in 322 patients against ~16 covariate degrees of freedom, so both are over-parameterised. See `RITU_PROJECT.md`.
 
 # 1 Setup {.content-hidden}
 
@@ -962,7 +962,6 @@ Each table shows univariable (one variable at a time) and multivariable Fine-Gra
 .adj_set <- function(pred_var, pre_labs, egfr_adj) {
   adj <- c("age","sex","score","ecog_score_cat2",
            "cancer_type_cat_7","platin_group","high_dose",
-           "Paclitaxel","Pemetrexed","Gemcitabine","ici",
            "bmi","smoking","thyroid")
   # Drop platin_group when predictor requires dose data (carbo-only after drop_na)
   if (grepl("dose_discrep", pred_var)) adj <- setdiff(adj, "platin_group")
@@ -2114,7 +2113,7 @@ PAL_Q4 <- stats::setNames(PAL_RAMP, c("Q1 (least discordant)", "Q2", "Q3",
   # limit would drop them instead of letting the expansion make room.
   xsc  <- function() scale_x_continuous(breaks = rb, limits = c(0, xtop),
                                         oob = scales::oob_keep,
-                                        expand = expansion(mult = c(0.01, 0.09)))
+                                        expand = expansion(mult = c(0.045, 0.09)))
   p1 <- ggplot(x, aes(time, cif, color = Quartile, fill = Quartile)) +
     (if (wide) NULL else
        geom_ribbon(aes(ymin = lo, ymax = hi), alpha = 0.13, color = NA)) +
