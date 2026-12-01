@@ -3382,3 +3382,23 @@ can be read against each other.
   "Adjusted cumulative incidence of the CKD composite within 1 year",
   "All stages, all patients")
 ```
+
+## 15.14 Adjusted Cumulative Incidence — CKD Composite within 1 Year (Entire Cohort, survivors)
+
+The Section 15.13 standardisation restricted to patients still in follow-up
+beyond one year. Because the survivor cohort is defined by being alive past day
+365, no competing death falls inside the window, so the subdistribution
+incidence and the cause-specific incidence coincide on this panel.
+
+```{r}
+#| label: ritu-entire-ckd365-cif-surv
+#| fig-width: 9
+#| fig-height: 7.5
+dat_full_cohort <- dat
+dat <- .surv_cohort(dat_full_cohort)
+.o <- .cif365_fig(
+  "Adjusted cumulative incidence of the CKD composite within 1 year",
+  "All stages, survivors")
+dat <- dat_full_cohort
+.o
+```
