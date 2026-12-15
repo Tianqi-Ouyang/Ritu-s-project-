@@ -1,0 +1,714 @@
+---
+title: "Ritu Project — Paper Tables and Figures"
+author: "Tianqi Ouyang"
+date: "2026-12-15"
+format:
+  html:
+    toc: true
+    toc-location: left
+    toc-depth: 3
+    toc-expand: 3
+execute:
+  eval: true
+  warning: false
+  message: false
+---
+
+> **Manuscript tables and figures, Entire Cohort (N = 942; 672 one-year
+> survivors).** Every table and figure here is downloadable as Word, and every
+> figure also as editable PowerPoint.
+>
+> **One deliberate difference from the rest of the site.** The models on this
+> page drop `cancer_type_cat_7` from the adjuster set. Seven tumour-site levels
+> cost six coefficients, and at these event counts they were unstable — every
+> univariably protective level reversed sign on adjustment. Dropping it leaves
+> 14 coefficients for the quartile models instead of 20. The analysis pages keep
+> cancer type, so their numbers for the same model differ slightly from these.
+> Adjusters here: age, sex, Charlson score, ECOG, tumour stage, platinum group,
+> high dose, BMI, smoking, thyroid, and baseline creatinine-only eGFR.
+
+# Setup {.content-hidden .unlisted}
+
+```{r}
+#| label: paper-setup
+# Force UTF-8 locale so kable captions and other strings render real Unicode
+# (e.g. em-dash) instead of <U+2014> escape sequences.
+invisible(Sys.setlocale("LC_ALL", "en_US.UTF-8"))
+library(tidyverse)
+library(scales)
+library(ggplot2)
+library(tidycmprsk)
+library(ggsurvfit)
+library(gtsummary)
+library(tableone)
+library(flextable)
+library(rvg)
+library(officer)
+library(patchwork)
+
+# Output directory for downloadable Word tables (placed under docs/ so the
+# rendered website can serve them from ../tables/entire/<name>.docx).
+docx_dir <- "docs/tables/paper"
+dir.create(docx_dir, recursive = TRUE, showWarnings = FALSE)
+
+# Output directory for editable PowerPoint copies of every figure. A knitr
+# plot hook (defined below) saves last_plot() to docs/pptx/entire/<label>.pptx
+# and appends a download link after the figure in the rendered HTML.
+dir.create("docs/pptx/paper", recursive = TRUE, showWarnings = FALSE)
+pptx_dir <- normalizePath("docs/pptx/paper", mustWork = TRUE)
+# Relative path for download links from rendered docs/qmd/*.html
+pptx_rel_prefix <- "../pptx/paper/"
+
+# Persist the chunk-label -> pptx-path mapping so the chunk hook can emit
+# the download link only when the .pptx was actually written.
+.pptx_written <- new.env()
+.pptx_pair    <- new.env()
+.pptx_obj     <- new.env()
+.docx_written <- new.env()
+
+# Relative path for Word-table download links from rendered docs/qmd/*.html
+docx_rel_prefix <- paste0("../", sub("^docs/", "", docx_dir), "/")
+
+# Save a plain data frame to Word and register it, so the chunk hook below can
+# put a download link under the table. Named after the chunk label, as the
+# PPTX files are; a chunk holding two tables passes a suffix for the second.
+.tbl_docx <- function(x, suffix = NULL) {
+  label <- knitr::opts_current$get("label")
+  if (is.null(label)) return(invisible(x))
+  name <- if (is.null(suffix)) label else paste0(label, "_", suffix)
+  ok <- tryCatch({
+    flextable::flextable(as.data.frame(x)) |>
+      flextable::fontsize(size = 9, part = "all") |>
+      flextable::autofit() |>
+      flextable::save_as_docx(path = file.path(docx_dir, paste0(name, ".docx")))
+    TRUE
+  }, error = function(e) FALSE)
+  if (ok) {
+    txt <- if (is.null(suffix)) "Download Word table"
+           else paste0("Download Word table (", suffix, ")")
+    .docx_written[[label]] <- c(.docx_written[[label]],
+      stats::setNames(paste0(docx_rel_prefix, name, ".docx"), txt))
+  }
+  invisible(x)
+}
+
+# Save one ggplot to <path> as an editable PPTX (rvg::dml).
+.save_pptx <- function(p, path) {
+  tryCatch({
+    doc <- officer::read_pptx()
+    doc <- officer::add_slide(doc, layout = "Title and Content",
+                              master = "Office Theme")
+    doc <- officer::ph_with(doc, rvg::dml(ggobj = p),
+                            location = officer::ph_location_type(type = "body"))
+    print(doc, target = path)
+    TRUE
+  }, error = function(e) FALSE)
+}
+
+# fig.process runs in the chunk eval context. For stacked helpers, the helper
+# stashes .pptx_pair[[label]] = list(default=p, fine=p_fine) so we can write
+# two PPTX files. Otherwise fall back to last_plot() and one file.
+knitr::opts_chunk$set(fig.process = function(filename) {
+  label <- knitr::opts_current$get("label")
+  if (is.null(label)) return(filename)
+  pair <- .pptx_pair[[label]]
+  if (!is.null(pair) && inherits(pair$default, "ggplot") && inherits(pair$fine, "ggplot")) {
+    p1 <- file.path(pptx_dir, paste0(label, ".pptx"))
+    p2 <- file.path(pptx_dir, paste0(label, "_10pct.pptx"))
+    ok1 <- .save_pptx(pair$default, p1)
+    ok2 <- .save_pptx(pair$fine,    p2)
+    rels <- c(if (ok1) paste0(pptx_rel_prefix, label, ".pptx"),
+              if (ok2) paste0(pptx_rel_prefix, label, "_10pct.pptx"))
+    if (length(rels)) .pptx_written[[label]] <- rels
+    return(filename)
+  }
+  # A helper that composes panels (a CIF curve over its risk table) stashes
+  # the finished object here; last_plot() would return only the sub-plot that
+  # happened to be built last.
+  p <- .pptx_obj[[label]]
+  if (is.null(p)) p <- tryCatch(ggplot2::last_plot(), error = function(e) NULL)
+  if (is.null(p) || !inherits(p, "ggplot")) return(filename)
+  pptx_path <- file.path(pptx_dir, paste0(label, ".pptx"))
+  if (.save_pptx(p, pptx_path)) {
+    .pptx_written[[label]] <- paste0(pptx_rel_prefix, label, ".pptx")
+  }
+  filename
+})
+
+# A "chunk" hook fires after the whole chunk is rendered: append download link(s).
+local({
+  default_chunk_hook <- knitr::knit_hooks$get("chunk")
+  knitr::knit_hooks$set(chunk = function(x, options) {
+    out <- default_chunk_hook(x, options)
+    label <- options$label
+    if (!is.null(label) && !is.null(.pptx_written[[label]])) {
+      rel <- .pptx_written[[label]]
+      if (length(rel) == 2) {
+        link <- sprintf(
+          '\n\n<p style="margin-top:-0.5em;font-size:0.9em;"><a href="%s" download>📊 Download top plot as PowerPoint</a> · <a href="%s" download>📊 Download bottom (10 %% ticks)</a></p>\n\n',
+          rel[1], rel[2])
+      } else {
+        link <- sprintf(
+          '\n\n<p style="margin-top:-0.5em;font-size:0.9em;"><a href="%s" download>📊 Download as PowerPoint (editable)</a></p>\n\n',
+          rel[1])
+      }
+      out <- paste0(out, link)
+    }
+    if (!is.null(label) && !is.null(.docx_written[[label]])) {
+      v <- .docx_written[[label]]
+      out <- paste0(out, paste(sprintf(
+        '\n\n<p style="margin-top:-0.5em;font-size:0.9em;"><a href="%s" download>📄 %s</a></p>\n\n',
+        v, names(v)), collapse = ""))
+    }
+    out
+  })
+})
+
+# Save a gtsummary table to a Word document.
+# --- Sparse-outcome guard (Ritu cohort) --------------------------------------
+# Some outcomes can still be too sparse for a ~20-covariate model even in the
+# entire cohort. A model that cannot be
+# estimated raises an error, which would abort the entire render, so every
+# table / row / figure helper is wrapped below. On success the output is exactly
+# what the Jiaxuan version produces; on failure a short note is emitted in place
+# of the table or figure. No model specification is changed.
+.wrap_tbl <- function(f) {
+  force(f)
+  function(...) tryCatch(f(...), error = function(e) knitr::asis_output(paste0(
+    "\n::: {.callout-warning}\n",
+    "## Model not estimable in this cohort\n\n",
+    "Too few events among the ", nrow(dat), " patients to fit ",
+    "this model with the full adjuster set.\n\n",
+    "Error: `", conditionMessage(e), "`\n:::\n")))
+}
+.wrap_row <- function(f) {
+  force(f)
+  function(time_var, status_var, label, ...) tryCatch(
+    f(time_var, status_var, label, ...),
+    error = function(e) {
+      ev <- tryCatch(
+        sum(as.character(dat[[status_var]]) == "1", na.rm = TRUE),
+        error = function(e2) NA_integer_)
+      tibble::tibble(
+        Outcome = label, Model = "not estimable",
+        N = NA_integer_, `Excluded (missing cov.)` = NA_integer_,
+        Events = as.integer(ev),
+        `(sub)HR (95% CI)` = "not estimable", `p-value` = "\u2014")
+    })
+}
+.wrap_plot <- function(f) {
+  force(f)
+  function(...) tryCatch(f(...), error = function(e)
+    ggplot2::ggplot() +
+      ggplot2::annotate("text", x = 0, y = 0, size = 3.4, lineheight = 1.3,
+        label = paste0("Model not estimable in this cohort\n",
+                       "(too few events among the ", nrow(dat),
+                       " patients)\n\n",
+                       strwrap(conditionMessage(e), width = 60,
+                               prefix = "\n", initial = ""))) +
+      ggplot2::theme_void())
+}
+
+# Table 1 via tableone. Factor-like columns (factor / character / logical and
+# indicator columns of 0/1) are summarised as n (%); every other numeric column
+# as median [IQR], except the variables named in `normal_vars` (mean (SD)).
+# Categorical variables with any observed cell < 5 get Fisher's exact test.
+tableone_mat <- function(d, strata = NULL, normal_vars = "age") {
+  d     <- as.data.frame(d)
+  vars  <- setdiff(names(d), strata)
+  is_fl <- vapply(d[vars], function(x)
+    is.factor(x) || is.character(x) || is.logical(x) ||
+      (is.numeric(x) && all(stats::na.omit(unique(x)) %in% c(0, 1))),
+    logical(1))
+  fct_vars  <- vars[is_fl]
+  cont_vars <- vars[!is_fl]
+
+  if (is.null(strata)) {
+    tab   <- tableone::CreateTableOne(vars = vars, data = d,
+                                      factorVars = fct_vars, test = FALSE)
+    small <- NULL
+  } else {
+    tab <- tableone::CreateTableOne(
+      vars = vars, strata = strata, data = d, factorVars = fct_vars,
+      addOverall = TRUE, test = TRUE, argsExact = list(workspace = 2 * 10^7))
+    small <- fct_vars[vapply(fct_vars, function(v)
+      any(table(d[[v]], d[[strata]]) < 5), logical(1))]
+    if (!length(small)) small <- NULL
+  }
+
+  mat <- print(tab, nonnormal = setdiff(cont_vars, normal_vars), exact = small,
+               showAllLevels = TRUE, missing = TRUE, printToggle = FALSE,
+               noSpaces = TRUE, quote = FALSE)
+  tibble::as_tibble(cbind(Characteristic = rownames(mat), mat),
+                    .name_repair = "unique")
+}
+
+save_tbl_docx <- function(tbl, docx_name) {
+  ft <- gtsummary::as_flex_table(tbl)
+  flextable::save_as_docx(ft, path = file.path(docx_dir,
+                                               paste0(docx_name, ".docx")))
+  invisible(tbl)
+}
+
+# Load the entire (unrestricted, all-stage) cohort produced by ritu_data.qmd
+dat <- readRDS("ritu_full_master.rds")
+
+# Create eGFR ratio: CKD-EPI Cr-Cys (unindexed) / Cockcroft-Gault
+# Also create per-10 mL/min rescaled versions of cockcroft and CKD-EPI for
+# reporting (HRs per 1 mL/min are clinically uninterpretable; convention in
+# nephro-onc is per 10 mL/min — bio_agent confirmed). Adjusters keep raw scale.
+dat <- dat %>%
+  mutate(
+    # Ratio uses UNCAPPED eGFR
+    egfr_ratio    = ckd_epi_gfr_cre_cys_unindex / cockcroft,
+    egfr_ratio_per10 = -egfr_ratio * 10,  # per 0.1-unit *decrease* reporting scale
+    egfr_discrepancy = ckd_epi_gfr_cre_cys_unindex - cockcroft,
+    # per-10-mL/min DECLINE reporting scale for eGFR discrepancy: HR for this
+    # variable reads as the multiplicative change in subHR per 10 mL/min lower
+    # discrepancy (i.e., when CKD-EPI Cr-Cys is 10 mL/min farther below CG).
+    egfr_disc_per10dec = -egfr_discrepancy / 10,
+    # Sensitivity-analysis eGFR ratio (Section 11):
+    # numerator = CKD-EPI 2012 cystatin C only (baseline_cys_c_egfr_unindexed)
+    # denominator = CKD-EPI 2021 race-free creatinine only (baseline_cre_egfr_unindexed)
+    # (Both unindexed; the ratio itself is invariant to whether indexed or unindexed
+    # because BSA cancels.) per10 below is the per-0.1 DECLINE reporting scale.
+    egfr_ratio_sens       = baseline_cys_c_egfr_unindexed / baseline_cre_egfr_unindexed,
+    egfr_ratio_sens_per10 = -egfr_ratio_sens * 10,
+    # Percent-difference eGFR (new primary exposure):
+    # egfr_diff_pct = 100 * (CKD-EPI Cr-Cys unindexed - Cockcroft-Gault) / Cockcroft-Gault
+    # egfr_diff_pct_per10: HR reads as multiplicative change per 10 percentage-point DECLINE.
+    egfr_diff_pct         = 100 * (ckd_epi_gfr_cre_cys_unindex - cockcroft) / cockcroft,
+    egfr_diff_pct_per10   = -egfr_diff_pct / 10,
+    # Percent-difference eGFR for sensitivity analysis:
+    # numerator - denominator = CKD-EPI 2012 CysC - CKD-EPI 2021 Cr, both unindexed.
+    egfr_diff_pct_sens        = 100 * (baseline_cys_c_egfr_unindexed - baseline_cre_egfr_unindexed) / baseline_cre_egfr_unindexed,
+    egfr_diff_pct_sens_per10  = -egfr_diff_pct_sens / 10,
+    # Binary form of the same exposure: 1 when the cystatin C eGFR sits more
+    # than 10 % below the creatinine eGFR. Reference level is ">= -10%".
+    egfr_diff_pct_sens_cat    = factor(
+      ifelse(egfr_diff_pct_sens < -10, "< -10%", ">= -10%"),
+      levels = c(">= -10%", "< -10%")),
+    # Stricter cut at -30 %: a much smaller, more clearly discordant group.
+    egfr_diff_pct_sens_cat30  = factor(
+      ifelse(egfr_diff_pct_sens < -30, "< -30%", ">= -30%"),
+      levels = c(">= -30%", "< -30%")),
+    # Intermediate cut, between the primary -10 % and the stricter -30 %.
+    egfr_diff_pct_sens_cat20  = factor(
+      ifelse(egfr_diff_pct_sens < -20, "< -20%", ">= -20%"),
+      levels = c(">= -20%", "< -20%")),
+    # Quartiles of the same continuous exposure, numbered so Q1 is the LEAST
+    # discordant quarter and Q4 the most. ntile() gives 1 to the most negative
+    # quartile, so the level order is reversed; Q1 is the reference level.
+    egfr_diff_pct_sens_q4     = factor(
+      dplyr::ntile(egfr_diff_pct_sens, 4), levels = 4:1,
+      labels = c("Q1 (least discordant)", "Q2", "Q3", "Q4 (most discordant)")),
+    # "Survivor": still in follow-up beyond one year.
+    survivor_365              = days_fu_alive > 365,
+    cockcroft_per10 = cockcroft / 10,
+    ckd_epi_per10   = ckd_epi_gfr_cre_cys_unindex / 10
+  )
+```
+
+```{r}
+#| label: paper-helpers
+.adj_set <- function(pred_var, pre_labs, egfr_adj) {
+  adj <- c("age","sex","score","ecog_score_cat2",
+           "tumor_stage","platin_group","high_dose",
+           "bmi","smoking","thyroid")
+  # Drop platin_group when predictor requires dose data (carbo-only after drop_na)
+  if (grepl("dose_discrep", pred_var)) adj <- setdiff(adj, "platin_group")
+  if (egfr_adj == "cockcroft") adj <- c(adj, "cockcroft")
+  if (egfr_adj == "ckd_epi")   adj <- c(adj, "ckd_epi_gfr_cre_cys_unindex")
+  # Indexed to BSA (mL/min/1.73m2), as opposed to the absolute mL/min above.
+  if (egfr_adj == "ckd_epi_idx") adj <- c(adj, "ckd_epi_gfr_cre_cys")
+  # Creatinine-only CKD-EPI 2021, race-free. Unlike the Cr-Cys forms above
+  # it shares no measurement with the exposure.
+  if (egfr_adj == "cre")     adj <- c(adj, "baseline_cre_egfr_unindexed")
+  if (egfr_adj == "cre_idx") adj <- c(adj, "baseline_cre_egfr")
+  if (!is.null(pre_labs)) adj <- c(adj, pre_labs)
+  adj
+}
+
+# fg_model: returns univariable + multivariable merged Fine-Gray table.
+# If docx_name is supplied, also saves the table as a .docx in docx_dir.
+fg_model <- function(time_var, status_var, pred_var, pre_labs = NULL,
+                     egfr_adj = c("none", "cockcroft", "ckd_epi", "ckd_epi_idx",
+                                  "cre", "cre_idx"),
+                     docx_name = NULL) {
+  egfr_adj <- match.arg(egfr_adj)
+  adj <- .adj_set(pred_var, pre_labs, egfr_adj)
+  all_vars <- c(pred_var, adj)
+
+  # Multivariable
+  fmla_mv <- as.formula(paste0(
+    "Surv(", time_var, ", ", status_var, ") ~ ",
+    paste(all_vars, collapse = " + ")
+  ))
+  tbl_mv <- tidycmprsk::crr(fmla_mv, failcode = 1, data = dat) %>%
+    tbl_regression(exp = TRUE,
+                   pvalue_fun = function(x) style_pvalue(x, digits = 3)) %>%
+    add_n()
+
+  # Univariable: one Fine-Gray fit per variable
+  y_call <- str2lang(sprintf("Surv(%s, %s)", time_var, status_var))
+  tbl_uv <- rlang::inject(
+    tbl_uvregression(
+      data = dat,
+      method = tidycmprsk::crr,
+      y = !!y_call,
+      include = dplyr::all_of(all_vars),
+      exponentiate = TRUE,
+      pvalue_fun = function(x) style_pvalue(x, digits = 3),
+      method.args = list(failcode = 1)
+    )
+  )
+
+  out <- tbl_merge(
+    tbls = list(tbl_uv, tbl_mv),
+    tab_spanner = c("**Univariable**", "**Multivariable**")
+  )
+
+  if (!is.null(docx_name)) save_tbl_docx(out, docx_name)
+  out
+}
+# Ritu: guard against unfittable sparse-outcome models.
+fg_model <- .wrap_tbl(fg_model)
+
+
+# cox_model: same signature/output for the 90-day death analysis (Cox PH).
+cox_model <- function(time_var, status_var, pred_var, pre_labs = NULL,
+                      egfr_adj = c("none", "cockcroft", "ckd_epi", "ckd_epi_idx",
+                                  "cre", "cre_idx"),
+                      docx_name = NULL) {
+  egfr_adj <- match.arg(egfr_adj)
+  adj <- .adj_set(pred_var, pre_labs, egfr_adj)
+  all_vars <- c(pred_var, adj)
+
+  fmla_mv <- as.formula(paste0(
+    "Surv(", time_var, ", ", status_var, ") ~ ",
+    paste(all_vars, collapse = " + ")
+  ))
+  tbl_mv <- survival::coxph(fmla_mv, data = dat) %>%
+    tbl_regression(exp = TRUE,
+                   pvalue_fun = function(x) style_pvalue(x, digits = 3)) %>%
+    add_n()
+
+  y_call <- str2lang(sprintf("Surv(%s, %s)", time_var, status_var))
+  tbl_uv <- rlang::inject(
+    tbl_uvregression(
+      data = dat,
+      method = survival::coxph,
+      y = !!y_call,
+      include = dplyr::all_of(all_vars),
+      exponentiate = TRUE,
+      pvalue_fun = function(x) style_pvalue(x, digits = 3)
+    )
+  )
+
+  out <- tbl_merge(
+    tbls = list(tbl_uv, tbl_mv),
+    tab_spanner = c("**Univariable**", "**Multivariable**")
+  )
+
+  if (!is.null(docx_name)) save_tbl_docx(out, docx_name)
+  out
+}
+# Ritu: guard against unfittable sparse-outcome models.
+cox_model <- .wrap_tbl(cox_model)
+
+
+# .adj_set has three arguments on the whole/entire pages and two on the
+# carboplatin pages; call it with whichever this page defines.
+.adj_for <- function(pred_var, egfr_adj) {
+  if (length(formals(.adj_set)) == 3) .adj_set(pred_var, NULL, egfr_adj)
+  else .adj_set(NULL, egfr_adj)
+}
+
+lm_d365 <- function(pred_var, egfr_adj = "cre_idx", docx_name = NULL) {
+  adj  <- .adj_for(pred_var, egfr_adj)
+  vars <- c(pred_var, adj)
+  fmla <- as.formula(paste("delta_egfr_d365 ~", paste(vars, collapse = " + ")))
+  tbl_mv <- lm(fmla, data = dat) %>%
+    tbl_regression(pvalue_fun = function(x) style_pvalue(x, digits = 3)) %>%
+    add_n()
+  tbl_uv <- tbl_uvregression(
+    data = dat %>% dplyr::select(dplyr::all_of(c("delta_egfr_d365", vars))),
+    method = lm, y = delta_egfr_d365,
+    pvalue_fun = function(x) style_pvalue(x, digits = 3))
+  out <- tbl_merge(tbls = list(tbl_uv, tbl_mv),
+                   tab_spanner = c("**Univariable**", "**Multivariable**"))
+  if (!is.null(docx_name)) save_tbl_docx(out, docx_name)
+  out
+}
+lm_d365 <- .wrap_tbl(lm_d365)
+
+# Survivors: still in follow-up beyond one year, the same definition the
+# Entire Cohort page's Section 11.4 / 11.5 models use.
+.surv_cohort <- function(d = dat) d %>%
+  filter(!is.na(days_fu_alive), days_fu_alive > 365) %>%
+  mutate(across(where(is.factor) & !starts_with("cmp_status_"), droplevels))
+
+.stage_pal <- c("G1 (>=90)" = "#2E7D32", "G2 (60-89)" = "#1565C0",
+                "G3a (45-59)" = "#EF6C00", "G3b (30-44)" = "#C62828",
+                "G4 (15-29)" = "#6A1B9A", "G5 (<15)" = "#37474F")
+
+# Hand-built Sankey: one polygon per creatinine-stage -> Cr-Cys-stage flow,
+# node boxes scaled to their counts. Takes any staged subset, so the same
+# figure can be redrawn on a sub-cohort without the code diverging.
+.stage_sankey <- function(d, sub) {
+  sk  <- d %>% count(ckd_stage_cre, ckd_stage_cre_cys, name = "n")
+  N   <- sum(sk$n)
+  gap <- 0.055 * N
+
+  # Node stacks: each stage a box, height proportional to n, separated by a gap.
+  nodes <- function(col) sk %>%
+    group_by(stage = .data[[col]]) %>% summarise(tot = sum(n), .groups = "drop") %>%
+    arrange(stage) %>%
+    mutate(ntop = lag(cumsum(tot), default = 0) + gap * (row_number() - 1),
+           nbot = ntop + tot)
+  ln <- nodes("ckd_stage_cre"); rn <- nodes("ckd_stage_cre_cys")
+
+  lft <- sk %>% arrange(ckd_stage_cre, ckd_stage_cre_cys) %>%
+    group_by(ckd_stage_cre) %>%
+    mutate(l0 = lag(cumsum(n), default = 0), l1 = cumsum(n)) %>% ungroup() %>%
+    left_join(ln %>% select(ckd_stage_cre = stage, b = ntop), by = "ckd_stage_cre") %>%
+    mutate(l0 = l0 + b, l1 = l1 + b)
+  rgt <- sk %>% arrange(ckd_stage_cre_cys, ckd_stage_cre) %>%
+    group_by(ckd_stage_cre_cys) %>%
+    mutate(r0 = lag(cumsum(n), default = 0), r1 = cumsum(n)) %>% ungroup() %>%
+    left_join(rn %>% select(ckd_stage_cre_cys = stage, b = ntop),
+              by = "ckd_stage_cre_cys") %>%
+    mutate(r0 = r0 + b, r1 = r1 + b)
+
+  fl <- lft %>% select(ckd_stage_cre, ckd_stage_cre_cys, n, l0, l1) %>%
+    left_join(rgt %>% select(ckd_stage_cre, ckd_stage_cre_cys, r0, r1),
+              by = c("ckd_stage_cre", "ckd_stage_cre_cys")) %>%
+    mutate(flow = row_number(), pct = 100 * n / N)
+
+  xlb <- 0.07; xle <- 0.22; xrb <- 0.78; xre <- 0.93
+  tt <- seq(0, 1, length.out = 70); ease <- 0.5 - 0.5 * cos(pi * tt)
+
+  # One polygon per flow: out along its top edge on a cosine ease, back along
+  # the bottom. Tinted by the source stage so each origin stays traceable.
+  rib <- purrr::pmap_dfr(
+    list(fl$flow, fl$l0, fl$l1, fl$r0, fl$r1, as.character(fl$ckd_stage_cre)),
+    function(id, l0, l1, r0, r1, src) tibble::tibble(
+      flow = id, Stage = src,
+      x = c(xle + (xrb - xle) * tt, xle + (xrb - xle) * rev(tt)),
+      y = c(l0 + (r0 - l0) * ease, rev(l1 + (r1 - l1) * ease))))
+
+  # Labels sit inside the box when it is tall enough, otherwise just outside it.
+  nd <- dplyr::bind_rows(ln %>% mutate(xmin = xlb, xmax = xle),
+                         rn %>% mutate(xmin = xrb, xmax = xre)) %>%
+    mutate(big = tot >= 0.07 * N,
+           lab = ifelse(big, sprintf("%s\n%d (%.0f%%)", stage, tot, 100 * tot / N),
+                             sprintf("%s  %d (%.0f%%)", stage, tot, 100 * tot / N)),
+           tx = ifelse(big, (xmin + xmax) / 2,
+                       ifelse(xmin < 0.5, xmin - 0.012, xmax + 0.012)),
+           hj = ifelse(big, 0.5, ifelse(xmin < 0.5, 1, 0)))
+
+  fll <- fl %>% filter(pct >= 2.5) %>%
+    mutate(lx = xle + 0.015, ly = (l0 + l1) / 2,
+           rx = xrb - 0.015, ry = (r0 + r1) / 2, txt = sprintf("%.0f%%", pct))
+
+  ggplot() +
+    geom_polygon(data = rib, aes(x, y, group = flow, fill = Stage),
+                 alpha = 0.55, color = NA) +
+    geom_rect(data = nd, aes(xmin = xmin, xmax = xmax, ymin = ntop, ymax = nbot,
+                             fill = stage), color = NA) +
+    geom_text(data = dplyr::filter(nd, big),
+              aes(x = tx, y = (ntop + nbot) / 2, label = lab, hjust = hj),
+              color = "white", fontface = "bold", size = 3.1, lineheight = 0.95) +
+    geom_text(data = dplyr::filter(nd, !big),
+              aes(x = tx, y = (ntop + nbot) / 2, label = lab, hjust = hj),
+              color = "grey15", size = 2.8) +
+    geom_text(data = fll, aes(lx, ly, label = txt), hjust = 0, size = 2.9,
+              color = "grey20") +
+    geom_text(data = fll, aes(rx, ry, label = txt), hjust = 1, size = 2.9,
+              color = "grey20") +
+    annotate("text", x = c((xlb + xle) / 2, (xrb + xre) / 2),
+             y = -0.055 * max(nd$nbot), fontface = "bold", size = 4.1,
+             label = c("CKD-EPI creatinine", "CKD-EPI creatinine + cystatin C")) +
+    scale_fill_manual(values = .stage_pal, guide = "none") +
+    scale_y_reverse(expand = expansion(mult = c(0.11, 0.04))) +
+    scale_x_continuous(limits = c(-0.15, 1.15), expand = expansion(mult = 0.005)) +
+    labs(title = "CKD stage: creatinine eGFR vs creatinine + cystatin C eGFR",
+         subtitle = sub, x = NULL, y = NULL) +
+    theme_minimal(base_size = 13) +
+    theme(panel.grid = element_blank(), axis.text = element_blank(),
+          plot.title = element_text(face = "bold"))
+}
+
+paper_table1 <- function(d, cohort_lbl, docx_name) {
+  t1 <- d %>%
+    # Show the numeric KDIGO stage as a labelled factor for Table 1. get_ckd_stage()
+    # collapses G3a/G3b into a single stage 3, unlike ckd_stage_cre / ckd_stage_cre_cys.
+    mutate(ckd_stage_baseline = droplevels(
+             factor(ckd_stage_baseline, levels = 1:5,
+                    labels = c("G1 (>=90)", "G2 (60-89)", "G3 (30-59)",
+                               "G4 (15-29)", "G5 (<15)")))) %>%
+    dplyr::select(
+      age, age_cat, sex, race, ethnicity, tumor_stage, cancer_type_cat_7,
+      platin_group, carbo_AUC, carbo_AUC_cat, cis_dose, cis_dose_high,
+      ici, Bevacizumab, Paclitaxel, Pemetrexed, Doxorubicin, Etoposide,
+      Gemcitabine, Pertuzumab, Trastuzumab, Docetaxel, other_chemo, Administered_alone,
+      hiv_rpdr, thyroid, smoking, steroids, esrd_kt,
+      cci, score, ecog_score, bmi, bmi_cat,
+      pre_HGB_45days, pre_PLT_45days, pre_ALB_45days, pre_CRE_45days,
+      baseline_cys_c, baseline_cre, cr_cys,
+      baseline_cre_egfr, baseline_cys_c_egfr,
+      ckd_epi_gfr_cre_cys, ckd_epi_gfr_cre_cys_unindex,
+      ckd_stage_cre, ckd_stage_cre_cys,
+      cockcroft, egfr_ratio,
+      # Long-horizon kidney variables (Sections 5.16-5.19 of ritu_data.qmd).
+      # eGFR_CRE_baseline / ckd_stage_baseline are baseline; last_cre_days is
+      # creatinine follow-up length; the rest are outcomes over that full window,
+      # NOT censored at 90 days like every other outcome in this project.
+      eGFR_CRE_baseline, ckd_stage_baseline, last_cre_days,
+      aki, aki_any, ckd_incidence, ckd_incidence_any, ckd_progression,
+      eskd_defination_1, esrd_kt_after_ici, eskd_composite, ckd_composite,
+      # Delta eGFR vs baseline at fixed marks (Section 5.16b). Negative =
+      # decline. Closest creatinine within +/- 45 days of each mark.
+      delta_egfr_d90, delta_egfr_d180, delta_egfr_d365,
+      delta_egfr_pct_d90, delta_egfr_pct_d180, delta_egfr_pct_d365
+    ) %>%
+    tableone_mat(strata = "platin_group")
+
+  cap_t1 <- sprintf(paste0(
+    "%s Baseline characteristics by platinum group, N = %d. Continuous ",
+    "variables are median [IQR] except age, which is mean (SD); categorical ",
+    "variables are n (%%). Missing is the percent missing within this cohort."),
+    cohort_lbl, nrow(d))
+
+  flextable::flextable(t1) |>
+    flextable::set_caption(cap_t1) |>
+    flextable::fontsize(size = 9, part = "all") |>
+    flextable::autofit() |>
+    flextable::save_as_docx(path = file.path(docx_dir, docx_name))
+
+  knitr::kable(t1, caption = cap_t1)
+}
+```
+
+# Table 1. Patient characteristics
+
+## Entire cohort
+
+[📄 Download Word table](../tables/paper/table1a_overall.docx)
+
+```{r}
+#| label: paper-tbl1a
+paper_table1(dat, "Table 1a.", "table1a_overall.docx")
+```
+
+## One-year survivors
+
+[📄 Download Word table](../tables/paper/table1b_survivors.docx)
+
+```{r}
+#| label: paper-tbl1b
+paper_table1(.surv_cohort(), "Table 1b.", "table1b_survivors.docx")
+```
+
+# Figure 2. CKD stage by estimating equation
+
+Creatinine-only CKD-EPI 2021 stage on the left, combined creatinine–cystatin C
+stage on the right, one band per patient flow. Restricted to one-year survivors.
+
+```{r}
+#| label: paper-fig2-sankey
+#| fig-width: 9.5
+#| fig-height: 6.5
+.stg_surv <- .surv_cohort() %>%
+  filter(!is.na(ckd_stage_cre), !is.na(ckd_stage_cre_cys)) %>%
+  mutate(across(c(ckd_stage_cre, ckd_stage_cre_cys), droplevels))
+.stage_sankey(.stg_surv, sprintf(
+  "Entire cohort, one-year survivors, N = %d", nrow(.stg_surv)))
+```
+
+# Table 2. AKI within 1 year by quartile
+
+Fine-Gray subdistribution hazards, death at any time the competing event.
+Q1 is the least discordant quarter and the reference.
+
+## Entire cohort
+
+[📄 Download Word table](../tables/paper/table2a_aki_overall.docx)
+
+```{r}
+#| label: paper-tbl2a
+fg_model("cmp_time_aki_365", "cmp_status_aki_365", "egfr_diff_pct_sens_q4",
+         egfr_adj = "cre_idx", docx_name = "table2a_aki_overall")
+```
+
+## One-year survivors
+
+[📄 Download Word table](../tables/paper/table2b_aki_survivors.docx)
+
+```{r}
+#| label: paper-tbl2b
+dat_full_cohort <- dat
+dat <- .surv_cohort(dat_full_cohort)
+.o <- fg_model("cmp_time_aki_365", "cmp_status_aki_365", "egfr_diff_pct_sens_q4",
+               egfr_adj = "cre_idx", docx_name = "table2b_aki_survivors")
+dat <- dat_full_cohort
+.o
+```
+
+# Table 3. CKD composite by quartile
+
+Fine-Gray subdistribution hazards over the full follow-up, death at any time the
+competing event.
+
+## Entire cohort
+
+[📄 Download Word table](../tables/paper/table3a_ckd_overall.docx)
+
+```{r}
+#| label: paper-tbl3a
+fg_model("cmp_time_ckd_composite", "cmp_status_ckd_composite",
+         "egfr_diff_pct_sens_q4", egfr_adj = "cre_idx",
+         docx_name = "table3a_ckd_overall")
+```
+
+## One-year survivors
+
+[📄 Download Word table](../tables/paper/table3b_ckd_survivors.docx)
+
+```{r}
+#| label: paper-tbl3b
+dat_full_cohort <- dat
+dat <- .surv_cohort(dat_full_cohort)
+.o <- fg_model("cmp_time_ckd_composite", "cmp_status_ckd_composite",
+               "egfr_diff_pct_sens_q4", egfr_adj = "cre_idx",
+               docx_name = "table3b_ckd_survivors")
+dat <- dat_full_cohort
+.o
+```
+
+# Sensitivity. 365-day eGFR slope by quartile
+
+Linear model for the change in creatinine eGFR from baseline to day 365, on the
+same quartile exposure and the same adjuster set.
+
+## Entire cohort
+
+[📄 Download Word table](../tables/paper/sens_a_slope_overall.docx)
+
+```{r}
+#| label: paper-sens-a
+lm_d365("egfr_diff_pct_sens_q4", docx_name = "sens_a_slope_overall")
+```
+
+## One-year survivors
+
+[📄 Download Word table](../tables/paper/sens_b_slope_survivors.docx)
+
+```{r}
+#| label: paper-sens-b
+dat_full_cohort <- dat
+dat <- .surv_cohort(dat_full_cohort)
+.o <- lm_d365("egfr_diff_pct_sens_q4", docx_name = "sens_b_slope_survivors")
+dat <- dat_full_cohort
+.o
+```

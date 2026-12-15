@@ -9,6 +9,7 @@ project:
     - qmd/ritu_whole.qmd
     - qmd/ritu_carbo.qmd
     - qmd/ritu_carbo_auc3.qmd
+    - qmd/ritu_paper.qmd
 
 website:
   title: "Ritu Project – Cys-C / Creatinine Discordance in Platinum AE"
@@ -28,6 +29,8 @@ website:
             text: Carboplatin Cohort
           - href: qmd/ritu_carbo_auc3.qmd
             text: Carboplatin AUC ≥ 3
+      - href: qmd/ritu_paper.qmd
+        text: Paper
 
 format:
   html:
