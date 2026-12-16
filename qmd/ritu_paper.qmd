@@ -623,7 +623,7 @@ stage on the right, one band per patient flow. Restricted to one-year survivors.
   filter(!is.na(ckd_stage_cre), !is.na(ckd_stage_cre_cys)) %>%
   mutate(across(c(ckd_stage_cre, ckd_stage_cre_cys), droplevels))
 .stage_sankey(.stg_surv, sprintf(
-  "Entire cohort, one-year survivors, N = %d", nrow(.stg_surv)))
+  "Entire cohort, survivors (follow-up > 365 days), N = %d", nrow(.stg_surv)))
 ```
 
 # Table 2. AKI within 1 year by quartile
