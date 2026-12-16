@@ -19,13 +19,16 @@ execute:
 > figure also as editable PowerPoint.
 >
 > **One deliberate difference from the rest of the site.** The models on this
-> page drop `cancer_type_cat_7` from the adjuster set. Seven tumour-site levels
-> cost six coefficients, and at these event counts they were unstable — every
-> univariably protective level reversed sign on adjustment. Dropping it leaves
-> 14 coefficients for the quartile models instead of 20. The analysis pages keep
-> cancer type, so their numbers for the same model differ slightly from these.
-> Adjusters here: age, sex, Charlson score, ECOG, tumour stage, platinum group,
-> high dose, BMI, smoking, thyroid, and baseline creatinine-only eGFR.
+> page use a reduced adjuster set: `cancer_type_cat_7`, `bmi` and `thyroid` are
+> dropped. Seven tumour-site levels alone cost six coefficients, and at these
+> event counts they were unstable — every univariably protective level reversed
+> sign on adjustment. The quartile models now estimate 12 coefficients where the
+> analysis pages estimate 20, so their numbers for the same model differ from
+> these. Adjusters here: age, sex, Charlson score, ECOG, tumour stage, platinum
+> group, high dose, smoking, and baseline creatinine-only eGFR.
+>
+> The cumulative-incidence curves are standardised over that same adjuster set,
+> so each figure is the model in the table above it, read as absolute risk.
 
 # Setup {.content-hidden .unlisted}
 
@@ -314,7 +317,7 @@ dat <- dat %>%
 .adj_set <- function(pred_var, pre_labs, egfr_adj) {
   adj <- c("age","sex","score","ecog_score_cat2",
            "tumor_stage","platin_group","high_dose",
-           "bmi","smoking","thyroid")
+           "smoking")
   # Drop platin_group when predictor requires dose data (carbo-only after drop_na)
   if (grepl("dose_discrep", pred_var)) adj <- setdiff(adj, "platin_group")
   if (egfr_adj == "cockcroft") adj <- c(adj, "cockcroft")
@@ -442,11 +445,157 @@ lm_d365 <- function(pred_var, egfr_adj = "cre_idx", docx_name = NULL) {
 }
 lm_d365 <- .wrap_tbl(lm_d365)
 
-# Survivors: still in follow-up beyond one year, the same definition the
-# Entire Cohort page's Section 11.4 / 11.5 models use.
+CIF_BOOT <- 500   # bootstrap resamples behind the pointwise band
+
+# Shared ordered ramp: blue = least discordant / earliest stage, red = most.
+# PAL_Q4, PAL8 and PAL2 all draw from it so the figures read alike.
+PAL_RAMP <- c("#1F78B4", "#FFD92F", "#FF7F00", "#E31A1C")
+.pal_n <- function(n) {
+  if (n <= 1) return(PAL_RAMP[1])
+  if (n == 2) return(PAL_RAMP[c(1, 4)])
+  if (n == 3) return(PAL_RAMP[c(1, 3, 4)])
+  if (n == 4) return(PAL_RAMP)
+  grDevices::colorRampPalette(PAL_RAMP)(n)
+}
+
+PAL_Q4 <- stats::setNames(PAL_RAMP, c("Q1 (least discordant)", "Q2", "Q3",
+                                      "Q4 (most discordant)"))
+
+# g-formula standardisation. Set the quartile dummies of the fitted design
+# matrix to one level for every patient, predict each patient's CIF, average
+# over the cohort, then read the step function onto a common time grid so
+# bootstrap replicates with different event times can be stacked.
+.cif_std <- function(fitobj, lv, tg, pred) {
+  X <- as.matrix(stats::model.matrix(fitobj))
+  dplyr::bind_rows(lapply(seq_along(lv), function(i) {
+    Xq <- X
+    Xq[, grep(paste0("^", pred), colnames(Xq))] <- 0
+    nm <- paste0(pred, lv[i])
+    if (nm %in% colnames(Xq)) Xq[, nm] <- 1
+    pr <- stats::predict(fitobj$cmprsk, cov1 = Xq)
+    tibble::tibble(Quartile = factor(lv[i], levels = lv), time = tg,
+      cif = stats::approx(pr[, 1], rowMeans(pr[, -1, drop = FALSE]),
+                          xout = tg, method = "constant", f = 0,
+                          yleft = 0, rule = 2)$y)
+  }))
+}
+
+# Fit the adjusted Fine-Gray model exactly as fg_model() does, standardise it,
+# and bootstrap the whole pipeline for the band.
+.cif_q4 <- function(time_var, status_var, d = dat, boot = CIF_BOOT,
+                    xmax = Inf) {
+  pred <- "egfr_diff_pct_sens_q4"
+  # .adj_set() takes pred_var on the whole / entire pages and not on the
+  # carboplatin ones, so call whichever signature this page defines.
+  adj  <- if ("pred_var" %in% names(formals(.adj_set)))
+            .adj_set(pred, NULL, "cre_idx") else .adj_set(NULL, "cre_idx")
+  cc <- d %>% tidyr::drop_na(dplyr::all_of(c(time_var, status_var, pred, adj)))
+  fml <- stats::as.formula(paste0("Surv(", time_var, ", ", status_var, ") ~ ",
+                                  paste(c(pred, adj), collapse = " + ")))
+  fit <- tidycmprsk::crr(fml, failcode = 1, data = cc)
+  lv  <- levels(droplevels(cc[[pred]]))
+  # Run to the follow-up horizon, not the last event: the CIF is flat after
+  # the last event, and this keeps paired panels on one x-axis. xmax cuts the
+  # window that is drawn; the model is still fitted on all of the follow-up.
+  tmax <- min(max(cc[[time_var]]), xmax)
+  tg  <- seq(0, tmax, length.out = 200)
+  est <- .cif_std(fit, lv, tg, pred)
+  nrw <- length(lv) * length(tg)
+  bs  <- vapply(seq_len(boot), function(b) tryCatch({
+      i <- sample.int(nrow(cc), nrow(cc), replace = TRUE)
+      .cif_std(tidycmprsk::crr(fml, failcode = 1, data = cc[i, ]), lv, tg, pred)$cif
+    }, error = function(e) rep(NA_real_, nrw)), numeric(nrw))
+  ok <- colSums(is.na(bs)) == 0
+  est$lo <- if (any(ok)) apply(bs[, ok, drop = FALSE], 1, stats::quantile, .025) else NA_real_
+  est$hi <- if (any(ok)) apply(bs[, ok, drop = FALSE], 1, stats::quantile, .975) else NA_real_
+  attr(est, "meta") <- list(n = nrow(cc), ev = sum(cc[[status_var]] == 1),
+                            cmp = sum(cc[[status_var]] == 2), nb = sum(ok))
+  # Number still under observation at each axis tick, counted in the quartile
+  # each patient is actually in. The curves are standardised over the whole
+  # cohort; these are the observed denominators behind them.
+  step <- if (tmax <= 400) 90 else if (tmax <= 800) 180 else 365
+  rb   <- seq(0, tmax, by = step)
+  # Label the horizon itself rather than the round multiple just short of it:
+  # 365, not 360, on a one-year panel; 730, not 720, on a two-year one.
+  if (tmax - max(rb) > step / 3) rb <- c(rb, tmax)
+  else if (length(rb) > 1) rb[length(rb)] <- tmax
+  attr(est, "risk") <- dplyr::bind_rows(lapply(lv, function(l) {
+    tv <- cc[[time_var]][as.character(cc[[pred]]) == l]
+    tibble::tibble(Quartile = factor(l, levels = lv), time = rb,
+                   n = vapply(rb, function(t) sum(tv >= t), integer(1)))
+  }))
+  est
+}
+
+.cif_plot <- function(x, ttl, sub) {
+  m  <- attr(x, "meta")
+  en <- x %>% dplyr::group_by(Quartile) %>% dplyr::slice_max(time, n = 1) %>%
+    dplyr::ungroup()
+  # A bootstrap band that spans most of the 0-100 % range carries no
+  # information and squashes the curves against the floor of the panel. Drop
+  # it and say so, rather than draw a figure that cannot be read.
+  bw   <- stats::median(x$hi - x$lo, na.rm = TRUE)
+  wide <- !is.finite(bw) || bw > 0.5
+  note <- if (!is.finite(bw))
+      "Model-standardised; band omitted, the bootstrap did not converge"
+    else if (wide)
+      sprintf("Model-standardised; band omitted, %d bootstraps span %.0f points",
+              m$nb, 100 * bw)
+    else
+      sprintf("Model-standardised; band = pointwise 95%% from %d bootstraps", m$nb)
+  r    <- attr(x, "risk")
+  rb   <- sort(unique(r$time))
+  xtop <- max(x$time)
+  # One scale object cannot be shared between two plots without the two
+  # training a common range, so build a fresh one for each panel.
+  # oob_keep: the end-of-curve labels are nudged past the last day, and a hard
+  # limit would drop them instead of letting the expansion make room.
+  xsc  <- function() scale_x_continuous(breaks = rb, limits = c(0, xtop),
+                                        oob = scales::oob_keep,
+                                        expand = expansion(mult = c(0.045, 0.09)))
+  p1 <- ggplot(x, aes(time, cif, color = Quartile, fill = Quartile)) +
+    (if (wide) NULL else
+       geom_ribbon(aes(ymin = lo, ymax = hi), alpha = 0.13, color = NA)) +
+    geom_step(linewidth = 0.9) +
+    ggrepel::geom_text_repel(data = en, aes(label = sprintf("%.0f%%", 100 * cif)),
+      direction = "y", hjust = 0, nudge_x = 6, size = 3.5, fontface = "bold",
+      segment.color = NA, show.legend = FALSE) +
+    scale_color_manual(values = PAL_Q4) + scale_fill_manual(values = PAL_Q4) +
+    xsc() +
+    scale_y_continuous(labels = scales::percent_format(accuracy = 1),
+                       expand = expansion(mult = c(0, 0.05))) +
+    labs(title = ttl, subtitle = sprintf("%s | N = %d, %d events, %d competing deaths\n%s",
+           sub, m$n, m$ev, m$cmp, note),
+         x = NULL, y = "Adjusted cumulative incidence",
+         color = NULL, fill = NULL) +
+    theme_minimal(base_size = 13) +
+    theme(legend.position = "bottom", plot.title = element_text(face = "bold"),
+          panel.grid.minor = element_blank(), axis.text.x = element_blank())
+  lv   <- levels(r$Quartile)
+  p2 <- ggplot(r, aes(time, factor(Quartile, levels = rev(lv)))) +
+    geom_text(aes(label = n, color = Quartile), size = 3.4, show.legend = FALSE) +
+    scale_color_manual(values = PAL_Q4) + xsc() +
+    scale_y_discrete(labels = stats::setNames(substr(lv, 1, 2), lv)) +
+    labs(x = "Days from baseline", y = NULL, subtitle = "Number at risk") +
+    theme_minimal(base_size = 13) +
+    theme(panel.grid = element_blank(), axis.ticks.y = element_blank(),
+          plot.subtitle = element_text(size = 10, face = "bold"),
+          axis.text.y = element_text(size = 9.5, hjust = 0))
+  (p1 / p2) + patchwork::plot_layout(heights = c(1, 0.3))
+}
+
+# Survivors subset, the same definition the Section 11.4 / 11.5 models use.
 .surv_cohort <- function(d = dat) d %>%
   filter(!is.na(days_fu_alive), days_fu_alive > 365) %>%
   mutate(across(where(is.factor) & !starts_with("cmp_status_"), droplevels))
+
+.cif_fig <- .wrap_plot(function(time_var, status_var, ttl, sub, d = dat,
+                                xmax = Inf) {
+  p  <- .cif_plot(.cif_q4(time_var, status_var, d, xmax = xmax), ttl, sub)
+  lb <- knitr::opts_current$get("label")
+  if (!is.null(lb)) .pptx_obj[[lb]] <- p
+  p
+})
 
 .stage_pal <- c("G1 (>=90)" = "#2E7D32", "G2 (60-89)" = "#1565C0",
                 "G3a (45-59)" = "#EF6C00", "G3b (30-44)" = "#C62828",
@@ -655,6 +804,34 @@ dat <- dat_full_cohort
 .o
 ```
 
+# Figure 3. Cumulative incidence of AKI by quartile
+
+Adjusted cumulative incidence, standardised over the adjuster set of Table 2 and
+drawn with a bootstrap pointwise band. Counts under each panel are the patients
+still under observation at that day.
+
+## Entire cohort
+
+```{r}
+#| label: paper-fig3-cif-aki
+#| fig-width: 9
+#| fig-height: 7.5
+.cif_fig("cmp_time_aki_365", "cmp_status_aki_365",
+         "Adjusted cumulative incidence of AKI within 1 year",
+         "Entire cohort, all stages")
+```
+
+## One-year survivors
+
+```{r}
+#| label: paper-fig3-cif-aki-surv
+#| fig-width: 9
+#| fig-height: 7.5
+.cif_fig("cmp_time_aki_365", "cmp_status_aki_365",
+         "Adjusted cumulative incidence of AKI within 1 year",
+         "Survivors (follow-up > 365 days)", d = .surv_cohort())
+```
+
 # Table 3. CKD composite by quartile
 
 Fine-Gray subdistribution hazards over the full follow-up, death at any time the
@@ -684,6 +861,35 @@ dat <- .surv_cohort(dat_full_cohort)
                docx_name = "table3b_ckd_survivors")
 dat <- dat_full_cohort
 .o
+```
+
+# Figure 4. Cumulative incidence of the CKD composite by quartile
+
+The same standardisation applied to Table 3. The CKD composite runs past one
+year, so unlike the AKI panels these retain a substantial competing-death count.
+Fitted on all follow-up; only the window shown is cut at two years, past which
+the cohort thins out.
+
+## Entire cohort
+
+```{r}
+#| label: paper-fig4-cif-ckd
+#| fig-width: 9
+#| fig-height: 7.5
+.cif_fig("cmp_time_ckd_composite", "cmp_status_ckd_composite",
+         "Adjusted cumulative incidence of the CKD composite",
+         "Entire cohort, all stages", xmax = 730)
+```
+
+## One-year survivors
+
+```{r}
+#| label: paper-fig4-cif-ckd-surv
+#| fig-width: 9
+#| fig-height: 7.5
+.cif_fig("cmp_time_ckd_composite", "cmp_status_ckd_composite",
+         "Adjusted cumulative incidence of the CKD composite",
+         "Survivors (follow-up > 365 days)", d = .surv_cohort(), xmax = 730)
 ```
 
 # Sensitivity. 365-day eGFR slope by quartile
