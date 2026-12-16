@@ -28,7 +28,9 @@ execute:
 > group, high dose, smoking, and baseline creatinine-only eGFR.
 >
 > The cumulative-incidence curves are standardised over that same adjuster set,
-> so each figure is the model in the table above it, read as absolute risk.
+> so each figure is the model in the table above it, read as absolute risk. The
+> mixed model is the one exception: it leaves `baseline_cre_egfr` out, for the
+> reason given in that section.
 
 # Setup {.content-hidden .unlisted}
 
@@ -597,6 +599,96 @@ PAL_Q4 <- stats::setNames(PAL_RAMP, c("Q1 (least discordant)", "Q2", "Q3",
   p
 })
 
+# Long-format creatinine eGFR, one row per post-baseline value in days 1-365.
+# Written by ritu_data.qmd, which keeps it out of the one-row-per-patient
+# masters. Keyed by EMPI only, so this page joins its own cohort to it.
+lmm_traj_all <- readRDS("ritu_cre_traj.rds")
+
+LMM_CTL <- lme4::lmerControl(optimizer = "bobyqa", optCtrl = list(maxfun = 2e5))
+
+# Build the long frame for one model: the cohort's patient-level columns, a
+# day-0 row carrying eGFR_CRE_baseline, then every post-baseline value. The
+# day-0 anchor is eGFR_CRE_baseline, not baseline_cre_egfr -- the latter comes
+# off a different creatinine draw and is not on this trajectory's scale.
+.lmm_data <- function(d, vars) {
+  pat <- d %>%
+    dplyr::select(dplyr::all_of(unique(c("EMPI", "eGFR_CRE_baseline", vars)))) %>%
+    filter(!is.na(eGFR_CRE_baseline)) %>%
+    dplyr::semi_join(lmm_traj_all, by = "EMPI")
+  post <- pat %>%
+    dplyr::inner_join(lmm_traj_all %>% dplyr::select(EMPI, cre_day, eGFR_CRE),
+                      by = "EMPI")
+  dplyr::bind_rows(pat %>% mutate(cre_day = 0, eGFR_CRE = eGFR_CRE_baseline),
+                   post) %>%
+    dplyr::select(-eGFR_CRE_baseline) %>%
+    mutate(time_yr = cre_day / 365) %>%
+    arrange(EMPI, cre_day)
+}
+
+# egfr_adj = "none" leaves every kidney term out of the adjuster set.
+.lmm_fits <- function(pred_var) {
+  adj <- .adj_for(pred_var, "none")
+  d   <- .lmm_data(dat, c(pred_var, adj))
+  rhs <- paste0("eGFR_CRE ~ time_yr * ", pred_var)
+  list(pred = pred_var,
+       un = lmerTest::lmer(as.formula(paste0(rhs, " + (1 + time_yr | EMPI)")),
+                           data = d, control = LMM_CTL),
+       ad = lmerTest::lmer(as.formula(paste0(rhs, " + ",
+              paste(adj, collapse = " + "), " + (1 + time_yr | EMPI)")),
+              data = d, control = LMM_CTL))
+}
+
+lmm_slope <- function(pred_var, docx_name = NULL) {
+  m  <- .lmm_fits(pred_var)
+  tb <- function(x) tbl_regression(
+    x, pvalue_fun = function(p) style_pvalue(p, digits = 3))
+  out <- tbl_merge(tbls = list(tb(m$un), tb(m$ad)),
+                   tab_spanner = c("**Unadjusted**", "**Adjusted**"))
+  if (!is.null(docx_name)) save_tbl_docx(out, docx_name)
+  attr(out, "lmm") <- m
+  out
+}
+lmm_slope <- .wrap_tbl(lmm_slope)
+
+# Group-specific annual slopes implied by the adjusted fixed effects: the
+# reference slope is b[time_yr], each other level's is b[time_yr] plus its
+# interaction term. SEs come from the fixed-effect covariance matrix; the
+# p-value is the Satterthwaite test on the interaction. Returns nothing for a
+# continuous exposure (no groups) or when the fit failed and .wrap_tbl caught it.
+.lmm_slope_tbl <- function(x) {
+  m <- attr(x, "lmm")
+  if (is.null(m)) return(invisible(NULL))
+  fit <- m$ad; pred <- m$pred
+  mf  <- stats::model.frame(fit)
+  if (!is.factor(mf[[pred]])) return(invisible(NULL))
+  b  <- lme4::fixef(fit); V <- as.matrix(stats::vcov(fit)); nm <- names(b)
+  cf <- summary(fit)$coefficients
+  it <- which(startsWith(nm, paste0("time_yr:", pred)))
+  fmt <- function(cv) {
+    e <- sum(cv * b); s <- sqrt(as.numeric(t(cv) %*% V %*% cv))
+    sprintf("%.2f (%.2f, %.2f)", e, e - 1.96 * s, e + 1.96 * s)
+  }
+  t0 <- as.numeric(nm == "time_yr"); lv <- levels(mf[[pred]])
+  rows <- list(tibble::tibble(
+    Group = paste0(lv[1], " (reference)"),
+    `eGFR slope, mL/min/1.73m² per year` = fmt(t0),
+    `Difference vs reference` = "—", `p-value` = "—"))
+  for (k in seq_along(it)) {
+    cv <- t0; cv[it[k]] <- 1
+    dv <- as.numeric(seq_along(nm) == it[k])
+    rows[[k + 1]] <- tibble::tibble(
+      Group = sub(paste0("^time_yr:", pred), "", nm[it[k]]),
+      `eGFR slope, mL/min/1.73m² per year` = fmt(cv),
+      `Difference vs reference` = fmt(dv),
+      `p-value` = style_pvalue(cf[nm[it[k]], "Pr(>|t|)"], digits = 3))
+  }
+  knitr::kable(dplyr::bind_rows(rows), caption = sprintf(paste0(
+    "Adjusted annual creatinine eGFR slope by group. Negative = decline. ",
+    "N = %d patients, %d eGFR values including the day-0 baseline. ",
+    "The p-value tests the time x group interaction (Satterthwaite)."),
+    as.integer(lme4::ngrps(fit)), stats::nobs(fit)))
+}
+
 .stage_pal <- c("G1 (>=90)" = "#2E7D32", "G2 (60-89)" = "#1565C0",
                 "G3a (45-59)" = "#EF6C00", "G3b (30-44)" = "#C62828",
                 "G4 (15-29)" = "#6A1B9A", "G5 (<15)" = "#37474F")
@@ -892,29 +984,73 @@ the cohort thins out.
          "Survivors (follow-up > 365 days)", d = .surv_cohort(), xmax = 730)
 ```
 
-# Sensitivity. 365-day eGFR slope by quartile
+# Sensitivity. Creatinine eGFR slope over 1 year (mixed model)
 
-Linear model for the change in creatinine eGFR from baseline to day 365, on the
-same quartile exposure and the same adjuster set.
+`eGFR_CRE ~ time_yr * quartile + covariates + (1 + time_yr | EMPI)`, fitted to
+every creatinine eGFR in days 0–365 — one row per measurement, so a patient
+contributes whatever values they have. Each patient gets a random intercept and
+a random slope; the quartile × time interaction is the slope contrast, tested
+with Satterthwaite degrees of freedom. The first table gives each quartile's
+annual slope, the second the model's fixed effects.
+
+`baseline_cre_egfr` is deliberately **not** an adjuster here, unlike in Tables 2
+and 3: day 0 of this outcome is the baseline eGFR itself, so adjusting for it
+would condition on the outcome's own first observation. The random intercept
+absorbs where each patient starts.
 
 ## Entire cohort
 
-[📄 Download Word table](../tables/paper/sens_a_slope_overall.docx)
+[📄 Download Word table](../tables/paper/sens_a_lmm_slope_overall.docx)
 
 ```{r}
-#| label: paper-sens-a
-lm_d365("egfr_diff_pct_sens_q4", docx_name = "sens_a_slope_overall")
+#| label: paper-sens-a-lmm
+m <- lmm_slope("egfr_diff_pct_sens_q4", docx_name = "sens_a_lmm_slope_overall")
+.lmm_slope_tbl(m)
+m
 ```
 
 ## One-year survivors
 
-[📄 Download Word table](../tables/paper/sens_b_slope_survivors.docx)
+[📄 Download Word table](../tables/paper/sens_b_lmm_slope_survivors.docx)
 
 ```{r}
-#| label: paper-sens-b
+#| label: paper-sens-b-lmm
 dat_full_cohort <- dat
 dat <- .surv_cohort(dat_full_cohort)
-.o <- lm_d365("egfr_diff_pct_sens_q4", docx_name = "sens_b_slope_survivors")
+m <- lmm_slope("egfr_diff_pct_sens_q4", docx_name = "sens_b_lmm_slope_survivors")
+dat <- dat_full_cohort
+.lmm_slope_tbl(m)
+m
+```
+
+# Secondary. 365-day change in eGFR (complete-case)
+
+Ordinary least squares on a single difference per patient: median creatinine
+eGFR over days 271–365 minus baseline. It needs a creatinine in that final
+window, so it is complete-case and drops every patient without one — which is
+why its N is well below the cohort's. Kept alongside the mixed model because
+the two answer related questions and it is worth seeing whether they agree.
+The coefficients are **not** interchangeable: these are a change at one year,
+the mixed model's are a slope per year.
+
+## Entire cohort
+
+[📄 Download Word table](../tables/paper/sec_a_delta365_overall.docx)
+
+```{r}
+#| label: paper-sec-a-delta
+lm_d365("egfr_diff_pct_sens_q4", docx_name = "sec_a_delta365_overall")
+```
+
+## One-year survivors
+
+[📄 Download Word table](../tables/paper/sec_b_delta365_survivors.docx)
+
+```{r}
+#| label: paper-sec-b-delta
+dat_full_cohort <- dat
+dat <- .surv_cohort(dat_full_cohort)
+.o <- lm_d365("egfr_diff_pct_sens_q4", docx_name = "sec_b_delta365_survivors")
 dat <- dat_full_cohort
 .o
 ```
